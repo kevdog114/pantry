@@ -273,6 +273,8 @@ app.get("/stock-items/:id", StockItemController.getById);
 app.post("/stock-items", StockItemController.create);
 app.delete("/stock-items/:id", StockItemController.deleteById);
 app.put("/stock-items/:id", StockItemController.update);
+// The kiosk's "edit stock" screens and Location Audit send partial updates.
+app.patch("/stock-items/:id", StockItemController.update);
 
 app.get("/barcodes/products", ProductsController.searchProductByBarcode);
 
