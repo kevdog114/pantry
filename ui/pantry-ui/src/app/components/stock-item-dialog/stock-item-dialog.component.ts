@@ -13,6 +13,7 @@ import { Router } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
+import { toDateString } from '../../services/calendar-date';
 
 export interface StockItemDialogData {
     stockItem: StockItem;
@@ -124,12 +125,12 @@ export class StockItemDialogComponent {
     }
 
     printModifier(type: string) {
-        let dateStr = new Date().toISOString().split('T')[0];
+        let dateStr = toDateString(new Date());
         if (type === 'Opened' && this.data.stockItem.openedDate) {
-            dateStr = new Date(this.data.stockItem.openedDate).toISOString().split('T')[0];
+            dateStr = toDateString(new Date(this.data.stockItem.openedDate));
         }
 
-        const expiry = this.data.stockItem.expirationDate ? new Date(this.data.stockItem.expirationDate).toISOString().split('T')[0] : 'N/A';
+        const expiry = this.data.stockItem.expirationDate ? toDateString(new Date(this.data.stockItem.expirationDate)) : 'N/A';
 
         this.labelService.printModifierLabel(type, dateStr, expiry).subscribe({
             next: () => this.snackBar.open("Modifier Label Sent", "Dismiss", { duration: 3000 }),

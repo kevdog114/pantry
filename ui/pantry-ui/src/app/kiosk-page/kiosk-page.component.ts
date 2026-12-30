@@ -31,6 +31,7 @@ import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
 import { SettingsService } from '../settings/settings.service';
 import { HardwareService } from '../services/hardware.service';
+import { toDateString } from '../services/calendar-date';
 
 @Component({
     selector: 'app-kiosk-page',
@@ -938,7 +939,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     isExpired(): boolean {
         const expDate = this.getRelevantExpDate();
         if (!expDate) return false;
-        return expDate.getTime() < new Date().getTime();
+        // Good through the end of the day on the label.
+        return toDateString(expDate) < toDateString(new Date());
     }
 
     private getRelevantExpDate(): Date | null {
@@ -1086,7 +1088,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             default: d = null;
         }
 
-        const payload = { ...this.inventorySelectedStockItem, expirationDate: d };
+        const payload = { ...this.inventorySelectedStockItem, expirationDate: d && toDateString(d) };
         await this.updateStockItemGeneric(payload);
         this.backToInventoryDetails();
     }
@@ -2502,8 +2504,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         const end = new Date();
         end.setDate(end.getDate() + 7);
 
-        const sStr = start.toISOString().split('T')[0];
-        const eStr = end.toISOString().split('T')[0];
+        const sStr = toDateString(start);
+        const eStr = toDateString(end);
 
         this.http.get<any[]>(`${this.env.apiUrl}/meal-plan?startDate=${sStr}&endDate=${eStr}`).subscribe({
             next: (meals) => {
@@ -2800,7 +2802,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
 
         if (this.leftoverExpiration) {
-            payload.customExpirationDate = this.leftoverExpiration.toISOString();
+            payload.customExpirationDate = toDateString(this.leftoverExpiration);
         }
 
         this.status = "Creating Leftovers...";
@@ -2943,7 +2945,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
 
         if (this.prepExpiration) {
-            payload.customExpirationDate = this.prepExpiration.toISOString();
+            payload.customExpirationDate = toDateString(this.prepExpiration);
         }
 
         this.status = "Creating Prep...";

@@ -4,6 +4,7 @@ import { getAllToolDefinitions } from "../gemini/toolDefinitions";
 import { getAIClient, normalizeToolDefinitions } from "../ai";
 import * as crypto from "crypto";
 import prisma from '../lib/prisma';
+import { describeToday } from '../lib/dates';
 
 const ai = getAIClient();
 
@@ -115,7 +116,7 @@ export const chatCompletions = async (req: Request, res: Response) => {
 
         // Find system message
         const systemMessage = messages.find((m: any) => m.role === 'system');
-        const systemInstruction = systemMessage ? systemMessage.content : `You are a smart cooking assistant managing a pantry. Date: ${new Date().toLocaleDateString()}.`;
+        const systemInstruction = systemMessage ? systemMessage.content : `You are a smart cooking assistant managing a pantry. Date: ${await describeToday()}.`;
 
         const contents = mapMessagesToContents(messages);
 

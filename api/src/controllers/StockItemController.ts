@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import prisma from '../lib/prisma';
+import { getTimezone, parseCalendarDate } from '../lib/dates';
 
 export const deleteById = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     const id = parseInt(req.params.id);
@@ -91,7 +92,10 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
             id
         },
         data: {
-            expirationDate: req.body.expirationDate ? new Date(req.body.expirationDate) : undefined,
+            // null clears the date ("no expiration"); a missing field leaves it alone.
+            expirationDate: req.body.expirationDate
+                ? parseCalendarDate(req.body.expirationDate, await getTimezone()) ?? undefined
+                : req.body.expirationDate === null ? null : undefined,
             quantity: req.body.quantity,
             canPartialUse: req.body.canPartialUse,
             frozen: req.body.frozen,
@@ -108,7 +112,7 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
 export const create = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     try {
         const productId = req.body.productId;
-        const expirationDate = req.body.expirationDate ? new Date(req.body.expirationDate) : null;
+        const expirationDate = req.body.expirationDate ? parseCalendarDate(req.body.expirationDate, await getTimezone()) : null;
         const frozen = !!req.body.frozen;
         const opened = !!req.body.opened;
         const unit = req.body.unit || null;

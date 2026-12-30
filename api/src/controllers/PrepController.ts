@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import prisma from '../lib/prisma';
+import { calendarDateFromToday, getTimezone, parseCalendarDate } from '../lib/dates';
 
 export const create = async (req: Request, res: Response) => {
     try {
@@ -14,13 +15,12 @@ export const create = async (req: Request, res: Response) => {
         const qty = quantity ? parseFloat(quantity) : 1;
 
         // Expiration Logic - default 3 months for frozen
-        let expirationDate: Date;
-        if (customExpirationDate) {
-            expirationDate = new Date(customExpirationDate);
-        } else {
-            expirationDate = new Date();
-            expirationDate.setMonth(expirationDate.getMonth() + 3);
-            expirationDate.setHours(12, 0, 0, 0);
+        let expirationDate = customExpirationDate
+            ? parseCalendarDate(customExpirationDate, await getTimezone())
+            : null;
+        if (!expirationDate) {
+            expirationDate = await calendarDateFromToday(0);
+            expirationDate.setUTCMonth(expirationDate.getUTCMonth() + 3);
         }
 
         // Find or Create Product

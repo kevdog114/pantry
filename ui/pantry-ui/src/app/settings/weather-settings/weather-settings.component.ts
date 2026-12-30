@@ -29,6 +29,7 @@ interface DailyWeather {
 }
 
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { toDateString } from '../../services/calendar-date';
 
 @Component({
     selector: 'app-weather-settings',
@@ -98,8 +99,8 @@ export class WeatherSettingsComponent implements OnInit {
 
     loadForecast() {
         // Get next 14 days just to be sure we see something
-        const start = new Date().toISOString().split('T')[0];
-        const end = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+        const start = toDateString(new Date());
+        const end = toDateString(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
         this.http.get<DailyWeather[]>(`${this.env.apiUrl}/weather/forecast?start=${start}&end=${end}`)
             .subscribe(res => {
                 this.forecast = res.map(w => {

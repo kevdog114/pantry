@@ -178,6 +178,16 @@ export ALSA_CARD=$PLAYBACK_CARD
 export ALSA_PCM_CARD=$PLAYBACK_CARD
 export ALSA_CTL_CARD=$PLAYBACK_CARD
 
+# Timezone
+# The Pi's /etc/timezone is mounted in, but Chromium and Node ignore it: they go
+# by where the /etc/localtime link points, which in this image is Etc/UTC. With
+# the browser on UTC, "today" became tomorrow at 6 PM and labels were a day off.
+if [ -z "$TZ" ] && [ -r /etc/timezone ]; then
+    HOST_TZ=$(tr -d '[:space:]' < /etc/timezone)
+    [ -f "/usr/share/zoneinfo/$HOST_TZ" ] && export TZ="$HOST_TZ"
+fi
+echo "Timezone: ${TZ:-not set, using UTC} ($(date))"
+
 # Start Hardware Bridge
 echo "Starting Hardware Bridge..."
 cd /bridge

@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { EnvironmentService } from './environment.service';
+import { toDateString } from './calendar-date';
 
 @Injectable({
   providedIn: 'root'
@@ -20,7 +21,7 @@ export class LabelService {
   printQuickLabel(type: string, date: Date, size: string, copies: number = 1): Observable<any> {
     return this.http.post(`${this.apiUrl}/labels/quick-print`, {
       type,
-      date: date.toISOString().split('T')[0], // YYYY-MM-DD
+      date: toDateString(date),
       size,
       copies
     });

@@ -11,6 +11,7 @@ import { ProductListService } from '../components/product-list/product-list.serv
 import { TagsService } from '../tags.service';
 import { ProductTags } from '../types/product';
 import { KioskService, Kiosk } from '../services/kiosk.service';
+import { toDateString } from '../services/calendar-date';
 
 interface AuditItem {
     stockItems: StockItem[];
@@ -265,7 +266,7 @@ export class AuditPageComponent implements OnInit, OnDestroy {
             const days = product.refrigeratorLifespanDays || product.pantryLifespanDays || 365;
             const d = new Date();
             d.setDate(d.getDate() + days);
-            expirationDate = d.toISOString().split('T')[0];
+            expirationDate = toDateString(d);
 
             this.addExtraItem(barcode, product, undefined, expirationDate);
         }
@@ -507,7 +508,7 @@ export class AuditPageComponent implements OnInit, OnDestroy {
                     productId: product.id,
                     locationId: this.selectedLocationId,
                     quantity: processItem.count,
-                    expirationDate: expirationDateObj
+                    expirationDate: expirationDateObj && toDateString(expirationDateObj)
                 }));
             }
 
@@ -516,7 +517,7 @@ export class AuditPageComponent implements OnInit, OnDestroy {
             processItem.productName = product.title;
 
             // Move to Extra Items (so it shows up in the accepted list)
-            const isoDate = expirationDateObj ? expirationDateObj.toISOString().split('T')[0] : undefined;
+            const isoDate = expirationDateObj ? toDateString(expirationDateObj) : undefined;
 
             // Check if already in extras (from a manual scan parallel to this flow?)
             const existingExtra = this.extraItems.find(e => e.product?.id === product.id);

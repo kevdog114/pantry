@@ -31,6 +31,7 @@ import { StockItemDialogComponent } from '../components/stock-item-dialog/stock-
 import { StockAddDialogComponent } from '../components/stock-add-dialog/stock-add-dialog.component';
 import { QuantityPromptDialogComponent } from '../components/quantity-prompt-dialog/quantity-prompt-dialog.component';
 import { RecipeCardComponent, ChatRecipe } from '../components/recipe-card/recipe-card.component';
+import { toDateString } from '../services/calendar-date';
 
 @Component({
   selector: 'app-product-view',
@@ -375,13 +376,13 @@ export class ProductViewComponent implements OnChanges {
   }
 
   printModifier(stockItem: StockItem, action: string) {
-    let dateStr = new Date().toISOString().split('T')[0];
+    let dateStr = toDateString(new Date());
 
     if (action === 'Opened' && stockItem.openedDate) {
-      dateStr = new Date(stockItem.openedDate).toISOString().split('T')[0];
+      dateStr = toDateString(new Date(stockItem.openedDate));
     }
 
-    const expiry = stockItem.expirationDate ? new Date(stockItem.expirationDate).toISOString().split('T')[0] : 'N/A';
+    const expiry = stockItem.expirationDate ? toDateString(new Date(stockItem.expirationDate)) : 'N/A';
     this.labelService.printModifierLabel(action, dateStr, expiry).subscribe({
       next: (res) => {
         this.snackbar.open(res.message || "Modifier Label Sent", "Okay", { duration: 3000 });

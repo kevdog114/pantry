@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import prisma from '../lib/prisma';
+import { calendarDateFromToday, getTimezone, parseCalendarDate } from '../lib/dates';
 import { getAIClient } from "../ai";
 
 const ai = getAIClient();
@@ -36,10 +37,10 @@ export const create = async (req: Request, res: Response) => {
         const qty = quantity ? parseFloat(quantity) : 1;
 
         // Expiration Logic
-        let expirationDate: Date;
-        if (customExpirationDate) {
-            expirationDate = new Date(customExpirationDate);
-        } else {
+        let expirationDate = customExpirationDate
+            ? parseCalendarDate(customExpirationDate, await getTimezone())
+            : null;
+        if (!expirationDate) {
             // Ask AI
             let days = 3; // Default
             try {
@@ -58,12 +59,8 @@ export const create = async (req: Request, res: Response) => {
             } catch (e) {
                 console.error("AI leftover estimate failed", e);
             }
-            expirationDate = new Date();
-            expirationDate.setDate(expirationDate.getDate() + days);
+            expirationDate = await calendarDateFromToday(days);
         }
-
-        // Default expiration time to Noon
-        expirationDate.setHours(12, 0, 0, 0);
 
         // Find or Create Product
         let product = await prisma.product.findFirst({
@@ -105,14 +102,14 @@ export const create = async (req: Request, res: Response) => {
         });
 
         // Check for planned leftovers and link them
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        const startOfToday = await calendarDateFromToday(0);
+        startOfToday.setUTCHours(0, 0, 0, 0);
 
         const plannedLeftovers = await prisma.mealPlan.findMany({
             where: {
                 recipeId: recipe.id,
                 isLeftover: true,
-                date: { gte: today }
+                date: { gte: startOfToday }
             }
         });
 

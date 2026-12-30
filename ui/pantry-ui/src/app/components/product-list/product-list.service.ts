@@ -5,6 +5,7 @@ import { map, switchMap } from 'rxjs/operators';
 import { Product, StockItem } from "../../types/product";
 import { EnvironmentService } from "../../services/environment.service";
 import { snapshotFile } from "../../services/file-snapshot";
+import { toDateString } from '../../services/calendar-date';
 
 
 @Injectable({
@@ -81,10 +82,16 @@ export class ProductListService {
     }
 
     public CreateStock = (stockItem: StockItem): Observable<any> => {
-        return this.http.post<StockItem>(this.a(`/stock-items/`), stockItem);
+        return this.http.post<StockItem>(this.a(`/stock-items/`), this.withPlainDates(stockItem));
     }
     public UpdateStock = (stockId: number, stockItem: StockItem): Observable<any> => {
-        return this.http.put<StockItem>(this.a(`/stock-items/${stockId}`), stockItem);
+        return this.http.put<StockItem>(this.a(`/stock-items/${stockId}`), this.withPlainDates(stockItem));
+    }
+
+    /** An expiration picked on this device is a calendar date, so send it as one. */
+    private withPlainDates(stockItem: StockItem) {
+        const expires: unknown = stockItem.expirationDate;
+        return expires instanceof Date ? { ...stockItem, expirationDate: toDateString(expires) } : stockItem;
     }
 
     public DeleteStock = (stockId: number): Observable<any> => {

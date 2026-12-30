@@ -5,6 +5,7 @@ import * as net from 'net';
 
 import app from "./app";
 import prisma from './lib/prisma';
+import { normalizeStoredDates } from './lib/dates';
 import * as crypto from "crypto";
 import * as bcrypt from 'bcryptjs';
 import * as cron from 'node-cron';
@@ -619,6 +620,7 @@ io.on("connection", (socket) => {
 
 const server = httpServer.listen(app.get("port"), async () => {
     await createDefaultAdmin();
+    await normalizeStoredDates().catch(e => console.error('[Dates] Could not update stored dates', e));
     console.log(`App running on port ${app.get("port")}`);
 
     // Discover home-audio tools from the MCP bridge (no-op without HOMEAUDIO_URL).

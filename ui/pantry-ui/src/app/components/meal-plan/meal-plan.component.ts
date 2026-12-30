@@ -32,6 +32,7 @@ import { SettingsService } from '../../settings/settings.service';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatExpansionModule } from '@angular/material/expansion';
+import { toDateString } from '../../services/calendar-date';
 
 @Component({
     selector: 'app-meal-plan',
@@ -687,8 +688,8 @@ export class MealPlanComponent implements OnInit {
         const future = new Date();
         future.setDate(today.getDate() + 14);
 
-        const startDateStr = today.toISOString().split('T')[0];
-        const endDateStr = future.toISOString().split('T')[0];
+        const startDateStr = toDateString(today);
+        const endDateStr = toDateString(future);
 
         // 1. Trigger Stock Reservation (Logistics)
         this.geminiService.planLogistics(startDateStr, endDateStr).subscribe({
