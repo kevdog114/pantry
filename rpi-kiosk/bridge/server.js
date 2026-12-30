@@ -15,14 +15,17 @@ let state = {
 };
 
 const packageJson = require('./package.json');
+const ScaleService = require('./scale_service');
+
+const scale = new ScaleService();
 
 // API to check health
 app.get('/health', (req, res) => {
-    const scaleList = Object.values(knownScales).map(s => ({
-        model: s.model,
-        firmware: s.firmware,
-        status: s.connected ? 'ONLINE' : 'OFFLINE'
-    }));
+    const scaleList = scale.device ? [{
+        model: scale.device.model,
+        firmware: scale.device.firmware,
+        status: 'ONLINE'
+    }] : [];
 
     res.json({
         status: 'ok',
@@ -147,36 +150,15 @@ app.post('/connect', (req, res) => {
     res.json({ success: true });
 });
 
-// Display State
-let isDisplayOn = true;
-
 app.post('/display-state', (req, res) => {
     const { state: displayState } = req.body;
     console.log(`Received display state update: ${displayState}`);
 
-    isDisplayOn = (displayState === 'ON');
-
-    if (displayState === 'OFF') {
-        // Kill scale monitor if it's running
-        if (scaleMonitorProcess) {
-            console.log("Display OFF: Stopping Scale Monitor to save resources");
-            scaleMonitorProcess.kill();
-            scaleMonitorProcess = null;
-            currentScalePort = null;
-        }
-    } else {
-        // If ON, try to start immediately if we know the scale
+    // The scale keeps running so a weight is ready the moment the screen wakes.
+    scale.reporting = displayState === 'ON';
+    if (scale.reporting) {
         console.log("Display ON: Enabling devices check");
         checkDevices();
-
-        const keys = Object.keys(knownScales);
-        if (keys.length > 0) {
-            const port = keys[0];
-            if (!scaleMonitorProcess || currentScalePort !== port) {
-                console.log("Display ON: Immediate scale restart");
-                startScaleMonitor(port);
-            }
-        }
     }
 
     if (socket && socket.connected) {
@@ -371,9 +353,9 @@ function connectSocket() {
             }
 
             if (settings.scaleDebugLogging !== undefined) {
-                scaleDebugLogging = !!settings.scaleDebugLogging;
-                config.scaleDebugLogging = scaleDebugLogging;
-                console.log(`Scale debug logging ${scaleDebugLogging ? 'enabled' : 'disabled'}`);
+                scale.debug = !!settings.scaleDebugLogging;
+                config.scaleDebugLogging = scale.debug;
+                console.log(`Scale debug logging ${scale.debug ? 'enabled' : 'disabled'}`);
             }
 
             fs.writeFileSync(KIOSK_CONFIG_FILE, JSON.stringify(config));
@@ -543,34 +525,8 @@ function connectSocket() {
     });
 
     socket.on('read_scale', (payload) => {
-        const requestId = payload.requestId;
-
-        // Try to return info from monitor if available
-        if (requestId) {
-            // Wait a brief moment to see if monitor had something?
-            // Or just return last known state
-
-            const keys = Object.keys(knownScales);
-            if (keys.length === 0) {
-                socket.emit('scale_reading', {
-                    requestId, success: false, message: "No scale available"
-                });
-                return;
-            }
-
-            if (lastScaleState && lastScaleState.weight !== null) {
-                socket.emit('scale_reading', {
-                    requestId,
-                    success: true,
-                    data: { weight: lastScaleState.weight, unit: 'g' }
-                });
-            } else {
-                // Not ready yet
-                socket.emit('scale_reading', {
-                    requestId, success: false, message: "Scale initializing..."
-                });
-            }
-        }
+        const { requestId } = payload;
+        if (requestId) socket.emit('scale_reading', { requestId, ...scale.current() });
     });
 
     socket.on('get_serial_ports', (payload) => {
@@ -605,26 +561,18 @@ function connectSocket() {
         });
     });
 
-    socket.on('flash_firmware', (payload) => {
+    socket.on('flash_firmware', async (payload) => {
         console.log('Received flash_firmware request', payload);
         const requestId = payload.requestId;
         const { port, sketch } = payload;
 
-        // Stop monitor if active on this port
-        if (scaleMonitorProcess && currentScalePort === port) {
-            console.log("Stopping scale monitor for flashing...");
-            scaleMonitorProcess.kill();
-            scaleMonitorProcess = null;
-            // Don't clear currentScalePort so we can maybe restart it? 
-            // Or better, letting checkDevices() restart it later is safer.
-            currentScalePort = null;
-        }
-
         const cmd = `/opt/venv/bin/python3 flash_tool.py flash --port "${port}" --sketch "${sketch}"`;
 
         const { exec } = require('child_process');
+        await scale.pause();
         // Longer timeout for compilation and flashing
         exec(cmd, { timeout: 120000 }, (err, stdout, stderr) => {
+            scale.resume();
             // stderr contains progress
             if (err) {
                 console.error('Flash Error:', err);
@@ -647,57 +595,14 @@ function connectSocket() {
         });
     });
 
-    // Remove or disable explicit read_scale handler that spawns processes
-    // functionality is covered by the continuous monitor
-
     socket.on('tare_scale', (payload) => {
         console.log('Received tare_scale command:', payload);
-        const requestId = payload.requestId;
-
-        const keys = Object.keys(knownScales);
-        if (keys.length === 0) {
-            if (requestId) socket.emit('tare_complete', { requestId, success: false, message: "No scale found" });
-            return;
-        }
-        const port = keys[0];
-
-        // Send command to running monitor
-        if (scaleMonitorProcess && currentScalePort === port) {
-            const cmd = JSON.stringify({ cmd: 'tare', requestId: requestId }) + "\n";
-            try {
-                scaleMonitorProcess.stdin.write(cmd);
-            } catch (e) {
-                socket.emit('tare_complete', { requestId, success: false, message: "Monitor write failed" });
-            }
-        } else {
-            // Monitor not running? Should be. Try starting it or fail.
-            socket.emit('tare_complete', { requestId, success: false, message: "Scale monitor not active" });
-            // Optionally trigger checkDevices to restart it?
-        }
+        scale.send('tare', payload.requestId);
     });
 
     socket.on('calibrate_scale', (payload) => {
         console.log('Received calibrate_scale command:', payload);
-        const requestId = payload.requestId;
-        const { weight } = payload;
-
-        const keys = Object.keys(knownScales);
-        if (keys.length === 0) {
-            if (requestId) socket.emit('calibration_complete', { requestId, success: false, message: "No scale found" });
-            return;
-        }
-        const port = keys[0];
-
-        if (scaleMonitorProcess && currentScalePort === port) {
-            const cmd = JSON.stringify({ cmd: 'calibrate', weight: weight, requestId: requestId }) + "\n";
-            try {
-                scaleMonitorProcess.stdin.write(cmd);
-            } catch (e) {
-                socket.emit('calibration_complete', { requestId, success: false, message: "Monitor write failed" });
-            }
-        } else {
-            socket.emit('calibration_complete', { requestId, success: false, message: "Scale monitor not active" });
-        }
+        scale.send('calibrate', payload.requestId, { weight: payload.weight });
     });
 
     socket.on('sip_configure', (config) => {
@@ -753,7 +658,6 @@ function connectSocket() {
 // Check devices
 const knownPrinters = {};
 const knownReceiptPrinters = {};
-const knownScales = {};
 
 function checkDevices() {
     startSipBridge();
@@ -896,131 +800,35 @@ function checkDevices() {
 
 
 
-    // Check for Scales
-    const scaleCmd = '/opt/venv/bin/python3 scale_bridge.py';
-    exec(`${scaleCmd} discover`, (err, stdout) => {
-        if (err) {
-            // Check if file exists/runnable? Just ignore silent fails
-            return;
-        }
-        try {
-            const devices = JSON.parse(stdout);
-            if (devices.length > 0) {
-                devices.forEach(device => {
-                    knownScales[device.identifier] = device;
-
-                    if (socket && socket.connected) {
-                        socket.emit('device_register', {
-                            name: device.model || 'Kitchen Scale',
-                            type: 'SCALE',
-                            status: device.connected ? 'ONLINE' : 'OFFLINE',
-                            details: JSON.stringify(device)
-                        });
-                    }
-                });
-            }
-        } catch (e) {
-            console.error("Error parsing scale discover output:", e);
-        }
-    });
+    scale.check();
 
 }
 
-// Scale Monitor Process Management
-let scaleMonitorProcess = null;
-let currentScalePort = null;
-
-// Scale Debug Logging
-let scaleDebugLogging = false;
-
-// Load initial scaleDebugLogging from kiosk config if available
+// Scale: pass what the scale service reports on to the backend
 try {
     if (fs.existsSync(KIOSK_CONFIG_FILE)) {
-        const _cfg = JSON.parse(fs.readFileSync(KIOSK_CONFIG_FILE, 'utf8'));
-        if (_cfg.scaleDebugLogging !== undefined) {
-            scaleDebugLogging = !!_cfg.scaleDebugLogging;
-        }
+        scale.debug = !!JSON.parse(fs.readFileSync(KIOSK_CONFIG_FILE, 'utf8')).scaleDebugLogging;
     }
 } catch (e) { /* ignore */ }
 
-function startScaleMonitor(port) {
-    if (scaleMonitorProcess && currentScalePort === port) return; // Already running
-
-    if (scaleMonitorProcess) {
-        console.log("Stopping previous scale monitor...");
-        scaleMonitorProcess.kill();
-        scaleMonitorProcess = null;
-    }
-
-    if (scaleDebugLogging) console.log(`Starting Scale Monitor on ${port}...`);
-    currentScalePort = port;
-    const { spawn } = require('child_process');
-    // use spawn instead of exec to get a stream
-    scaleMonitorProcess = spawn('/opt/venv/bin/python3', ['scale_bridge.py', 'monitor', '--port', port], {
-        cwd: __dirname
-    });
-
-    scaleMonitorProcess.stdout.on('data', (data) => {
-        const lines = data.toString().split('\n');
-        lines.forEach(line => {
-            line = line.trim();
-            if (line.startsWith('WEIGHT:')) {
-                const parts = line.split(' ');
-                const weightVal = parts[0].substring(7); // "WEIGHT:1.23" -> "1.23"
-                // There might be raw suffix like "(Raw: 123)"
-
-                const weight = parseFloat(weightVal);
-
-                // Process weight update
-                if (!isNaN(weight)) {
-                    handleWeightUpdate(port, weight);
-                }
-            } else if (line.startsWith('{')) {
-                // Potential JSON response
-                try {
-                    const msg = JSON.parse(line);
-                    if (msg.type === 'tare_complete') {
-                        socket.emit('tare_complete', {
-                            requestId: msg.requestId,
-                            success: msg.success,
-                            message: msg.message,
-                            data: msg.data
-                        });
-                    } else if (msg.type === 'calibration_complete') {
-                        socket.emit('calibration_complete', {
-                            requestId: msg.requestId,
-                            success: msg.success,
-                            message: msg.message,
-                            data: msg.data
-                        });
-                    }
-                } catch (e) {
-                    // Ignore invalid JSON
-                }
-            }
+scale.on('device', (device) => {
+    if (socket && socket.connected) {
+        socket.emit('device_register', {
+            name: device.model || 'Kitchen Scale',
+            type: 'SCALE',
+            status: device.connected ? 'ONLINE' : 'OFFLINE',
+            details: JSON.stringify(device)
         });
-    });
+    }
+});
 
-    scaleMonitorProcess.stderr.on('data', (data) => {
-        // console.error(`Scale Monitor Error: ${data}`); // verbose
-    });
+scale.on('reading', (reading) => {
+    if (socket && socket.connected) socket.emit('scale_reading', { requestId: 'poll', ...reading });
+});
 
-    scaleMonitorProcess.on('close', (code) => {
-        if (scaleDebugLogging) console.log(`Scale Monitor exited with code ${code}`);
-        scaleMonitorProcess = null;
-        currentScalePort = null;
-    });
-}
-
-// Logic to handle weight updates and debounce/throttle
-let lastScaleState = { weight: null, timestamp: 0 };
-
-// Storage mode detection: scale on its side reads < -50g
-let negativeReadingSince = null; // timestamp when persistent < -50g started
-let isInStorageMode = false;
-const STORAGE_MODE_THRESHOLD = -50; // grams
-const STORAGE_MODE_DELAY = 5 * 60 * 1000; // 5 minutes in ms
-
+scale.on('reply', (type, reply) => {
+    if (socket && socket.connected) socket.emit(type, reply);
+});
 
 // SIP / PBX Bridge Management
 let sipBridgeProcess = null;
@@ -1096,75 +904,9 @@ function handleSipMessage(msg) {
         socket.emit('sip_reg_state', msg.data);
     }
 }
-function handleWeightUpdate(port, currentWeight) {
-    const now = Date.now();
-    const last = lastScaleState;
-
-    // Round to nearest 0.1
-    const roundedWeight = Math.round(currentWeight * 10) / 10;
-
-    // --- Storage mode detection ---
-    if (roundedWeight < STORAGE_MODE_THRESHOLD) {
-        if (negativeReadingSince === null) {
-            negativeReadingSince = now;
-        } else if (!isInStorageMode && (now - negativeReadingSince) >= STORAGE_MODE_DELAY) {
-            isInStorageMode = true;
-            console.log(`Scale entered storage mode (reading ${roundedWeight}g < ${STORAGE_MODE_THRESHOLD}g for 5+ min). Pausing auto-reports.`);
-        }
-    } else {
-        // Reading is back above threshold
-        if (isInStorageMode) {
-            console.log(`Scale exited storage mode (reading ${roundedWeight}g). Resuming auto-reports.`);
-        }
-        negativeReadingSince = null;
-        isInStorageMode = false;
-    }
-
-    // Always update lastScaleState so explicit read_scale requests get fresh data
-    // Check for change based on rounded value
-    const weightChanged = last.weight === null || roundedWeight !== last.weight;
-    const timeElapsed = (now - last.timestamp) >= 10000; // 10s heartbeat
-
-    if (weightChanged || timeElapsed) {
-        lastScaleState = { weight: roundedWeight, timestamp: now };
-
-        if (scaleDebugLogging) {
-            console.log(`Scale: ${roundedWeight}g${isInStorageMode ? ' (storage mode - suppressed)' : ''}`);
-        }
-
-        // In storage mode, do not emit automatic readings to backend
-        if (isInStorageMode) {
-            return;
-        }
-
-        if (socket && socket.connected) {
-            socket.emit('scale_reading', {
-                requestId: 'poll',
-                success: true,
-                data: { weight: roundedWeight, unit: 'g' }
-            });
-        }
-    }
-}
-
 
 // Poll devices every 30 seconds
-setInterval(() => {
-    checkDevices();
-
-    // Also ensure monitor is running if we have a scale
-    // BUT only if display is ON
-    if (isDisplayOn) {
-        const keys = Object.keys(knownScales);
-        if (keys.length > 0) {
-            const port = keys[0];
-            if (!scaleMonitorProcess || currentScalePort !== port) {
-                startScaleMonitor(port);
-            }
-        }
-    }
-}, 30000);
-
+setInterval(checkDevices, 30000);
 
 
 // Run initial check

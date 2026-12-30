@@ -91,6 +91,7 @@ WORKDIR /bridge
 COPY bridge/package.json .
 COPY bridge/server.js .
 COPY bridge/scanner_service.js .
+COPY bridge/scale_service.js .
 COPY bridge/scanner_bridge.py .
 COPY bridge/print_label.py .
 COPY bridge/receipt_printer.py .

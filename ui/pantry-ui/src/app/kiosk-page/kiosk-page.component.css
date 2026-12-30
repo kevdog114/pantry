@@ -1413,6 +1413,23 @@
 }
 
 /* Secondary weight units row */
+.scale-status {
+    margin-top: 12px;
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: #ffca28;
+    position: relative;
+    z-index: 2;
+}
+
+.scale-status.ready {
+    color: #69f0ae;
+}
+
+.scale-status.problem {
+    color: #ff8a80;
+}
+
 .scale-secondary-units {
     display: flex;
     align-items: center;

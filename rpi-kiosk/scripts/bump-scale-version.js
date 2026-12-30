@@ -35,6 +35,14 @@ try {
         process.exit(1);
     }
 
+    // The kiosk image is built from the pushed commit, before this script runs, so
+    // a version set by hand is the one that ships. Leave it alone.
+    const released = execSync(`git show ${lastTag}:rpi-kiosk/arduino/scale/scale.ino`, { encoding: 'utf8' }).match(versionRegex);
+    if (released && released[0] !== match[0]) {
+        console.log(`Version already changed to SCALE_FW_${match[1]}.${match[2]}, skipping bump.`);
+        process.exit(0);
+    }
+
     const major = parseInt(match[1]);
     let minor = parseInt(match[2]);
 

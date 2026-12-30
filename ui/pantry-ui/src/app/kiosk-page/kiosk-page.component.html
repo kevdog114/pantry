@@ -128,6 +128,7 @@
                                 <div class="text-6xl text-cyan-400 font-bold tracking-widest uppercase mt-4">g
                                 </div>
                                 <!-- Secondary Units -->
+                                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
                                 <div class="scale-secondary-units" style="margin-top: 16px;">
                                     <div class="scale-secondary-unit">
                                         <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
@@ -280,6 +281,7 @@
                                     <div class="text-6xl text-cyan-400 font-bold tracking-widest uppercase mt-4">g
                                     </div>
                                     <!-- Secondary Units -->
+                                    <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
                                     <div class="scale-secondary-units" style="margin-top: 16px;">
                                         <div class="scale-secondary-unit">
                                             <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
@@ -732,6 +734,7 @@
                         </div>
 
                         <!-- Secondary Units Row -->
+                        <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
                         <div class="scale-secondary-units">
                             <div class="scale-secondary-unit">
                                 <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
@@ -1209,6 +1212,7 @@
                 <div class="leftover-scale-weight">{{ weightInGrams | number:'1.0-0' }}</div>
                 <div class="leftover-scale-unit">g</div>
                 <!-- Secondary Units -->
+                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
                 <div class="scale-secondary-units" style="margin-top: 8px;">
                     <div class="scale-secondary-unit">
                         <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
@@ -1388,6 +1392,7 @@
             <div class="leftover-scale-display">
                 <div class="leftover-scale-value">{{ currentWeight > 0 ? currentWeight : '---' }}</div>
                 <div class="leftover-scale-unit">GRAMS</div>
+                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
             </div>
             <button class="leftover-scale-btn leftover-scale-capture" (click)="capturePrepWeight()">
                 <mat-icon>check_circle</mat-icon>

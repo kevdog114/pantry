@@ -828,17 +828,15 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     async captureConsumeRemaining() {
         if (!this.consumeTargetItem || !this.consumeProduct) return;
-        if (this.currentWeight <= 0) {
-            this.snackBar.open("Weight must be > 0", "Close", { duration: 1500 });
-            return;
-        }
+        const weight = await this.settledWeight();
+        if (weight === null) return;
 
         const item = this.consumeTargetItem;
         const product = this.consumeProduct;
         const originalQty = item.quantity;
 
         try {
-            if (this.currentWeight >= originalQty) {
+            if (weight >= originalQty) {
                 // Remaining weight >= original, treat as fully consumed
                 await firstValueFrom(this.productService.DeleteStock(item.id!));
                 this.addToLog(product.title, `Used all (${this.consumeItemCurrentWeight})`, 'success');
@@ -849,16 +847,16 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                 // Update stock to remaining weight
                 await firstValueFrom(this.productService.UpdateStock(item.id!, {
                     ...item,
-                    quantity: this.currentWeight
+                    quantity: weight
                 }));
-                const usedAmount = originalQty - this.currentWeight;
-                this.addToLog(product.title, `Used ${usedAmount}g (Remaining: ${this.currentWeight}g)`, 'success');
+                const usedAmount = originalQty - weight;
+                this.addToLog(product.title, `Used ${usedAmount}g (Remaining: ${weight}g)`, 'success');
                 this.status = "Stock Updated";
                 this.statusSubtext = `${usedAmount}g consumed`;
                 this.lastScan = { title: product.title, status: `${usedAmount}g Used`, type: 'success' };
 
                 // Update local reference
-                this.consumeTargetItem = { ...item, quantity: this.currentWeight };
+                this.consumeTargetItem = { ...item, quantity: weight };
             }
 
             this.playSuccessSound();
@@ -1443,16 +1441,14 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     async captureRestockWeight() {
         if (this.isProcessing) return;
         if (!this.pendingProduct) return;
-        if (this.currentWeight <= 0) {
-            this.snackBar.open("Weight must be > 0", "Close", { duration: 1500 });
-            return;
-        }
+        const weight = await this.settledWeight();
+        if (weight === null) return;
 
         this.isProcessing = true;
 
         // Capture
         try {
-            const addedItem = await this.addStock(this.pendingProduct, this.currentWeight, this.pendingExpiration);
+            const addedItem = await this.addStock(this.pendingProduct, weight, this.pendingExpiration);
 
             if (!this.pendingProduct) {
                 // Should not happen if locked, but safety check
@@ -1466,7 +1462,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             }
 
             // weight log
-            const weightStr = `${this.currentWeight}g`;
+            const weightStr = `${weight}g`;
 
             this.addToLog(this.pendingProduct.title, `+${weightStr} Added${expStr}`, 'success');
             this.playSuccessSound();
@@ -2006,6 +2002,46 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     // Scale Logic
     scaleStreamSub: any = null;
     currentWeight: number = 0;
+    scaleStable: boolean = false;   // False while the load is still moving
+    scaleProblem: string = '';      // Why there is no weight, if there isn't
+    isCapturing: boolean = false;   // CAPTURE was pressed and is waiting for a steady weight
+
+    get scaleStatus(): string {
+        if (this.scaleProblem) return this.scaleProblem;
+        if (this.scaleStable) return 'Ready';
+        return this.isCapturing ? 'Capturing when steady...' : 'Settling...';
+    }
+
+    /**
+     * The weight in whole grams once the scale has settled, so CAPTURE can be
+     * pressed while the item is still landing. Null if it doesn't settle (the
+     * user is told), or if the weigh screen was left while waiting.
+     */
+    private async settledWeight(): Promise<number | null> {
+        if (this.isCapturing) return null;
+        this.isCapturing = true;
+        const session = this.scaleStreamSub;
+        const deadline = Date.now() + 3000;
+        try {
+            while (!this.scaleStable && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 50));
+                if (this.scaleStreamSub !== session) return null;
+            }
+        } finally {
+            this.isCapturing = false;
+        }
+
+        const weight = Math.round(this.currentWeight);
+        if (!this.scaleStable) {
+            this.snackBar.open(this.scaleProblem || "The scale hasn't settled. Keep it still and try again.", "Close", { duration: 3000 });
+            return null;
+        }
+        if (weight <= 0) {
+            this.snackBar.open("Weight must be > 0", "Close", { duration: 1500 });
+            return null;
+        }
+        return weight;
+    }
     currentUnit: string = 'g'; // from stream, but we might toggle display
     displayUnitMode: 'g' | 'oz' | 'lbs' = 'g';
 
@@ -2049,6 +2085,10 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         const kioskId = parseInt(kIdStr);
 
         this.stopScaleRead();
+        // Don't let the last item's weight stand in for this one's
+        this.currentWeight = 0;
+        this.scaleStable = false;
+        this.scaleProblem = '';
 
         // Join room
         this.socketService.emit('bind_to_kiosk', kioskId);
@@ -2056,14 +2096,18 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.socketService.emit('read_scale', { kioskId, requestId: 'init' });
 
         const handler = (data: any) => {
-            if (data.success && data.data) {
-                this.ngZone.run(() => {
+            this.ngZone.run(() => {
+                if (data.success && data.data) {
+                    // Always grams. Bridges that don't report 'stable' are taken as steady.
                     this.currentWeight = data.data.weight;
-                    // We ignore data.unit for display mode logic, assuming input is always grams from bridge
-                    // But if bridge sends something else, we might need to normalize.
-                    // For now assume bridge sends 'g'.
-                });
-            }
+                    this.scaleStable = data.data.stable !== false;
+                    this.scaleProblem = '';
+                } else {
+                    this.currentWeight = 0;
+                    this.scaleStable = false;
+                    this.scaleProblem = data.message || 'No reading from the scale';
+                }
+            });
         };
 
         this.socketService.on('scale_reading', handler);
@@ -2753,8 +2797,10 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.stopScaleRead();
     }
 
-    captureLeftoverWeight() {
-        this.leftoverWeight = this.currentWeight;
+    async captureLeftoverWeight() {
+        const weight = await this.settledWeight();
+        if (weight === null) return;
+        this.leftoverWeight = weight;
         this.backToLeftoverOptions();
     }
 
@@ -2899,8 +2945,10 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.stopScaleRead();
     }
 
-    capturePrepWeight() {
-        this.prepWeight = this.currentWeight;
+    async capturePrepWeight() {
+        const weight = await this.settledWeight();
+        if (weight === null) return;
+        this.prepWeight = weight;
         this.backToPrepOptions();
     }
 

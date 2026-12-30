@@ -1,344 +1,413 @@
-import sys
-import json
-import time
+"""
+Talks to the Arduino scale and turns raw HX711 readings into grams.
+
+`monitor` runs for as long as the scale is plugged in and is the only process
+that may have the port open: a second reader takes bytes meant for the first,
+and half a number is still a valid number. It writes one JSON object per line:
+
+    {"type": "connected", "firmware": "SCALE_FW_0.2"}
+    {"type": "weight", "grams": 412.3, "stable": true}
+    {"type": "fault", "message": "..."}
+    {"type": "tare_complete" | "calibration_complete", "requestId": ..., "success": ...}
+
+and reads commands from stdin:
+
+    {"cmd": "tare", "requestId": ...}
+    {"cmd": "calibrate", "weight": 500, "requestId": ...}
+"""
 import argparse
-import serial
-import serial.tools.list_ports
+import json
 import os
+import queue
+import re
+import sys
+import threading
+import time
 from collections import deque
 
-CONFIG_FILE = "scale_config.json"
-if os.path.isdir("/data"):
-    CONFIG_FILE = "/data/scale_config.json"
+CONFIG_FILE = "/data/scale_config.json" if os.path.isdir("/data") else "scale_config.json"
+DEFAULT_CONFIG = {"tare_offset": 0, "calibration_factor": 420.0}
 
-def get_args():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['discover', 'read', 'monitor', 'status', 'tare', 'calibrate'])
-    parser.add_argument('--port', help='Serial port')
-    parser.add_argument('--weight', help='Known weight for calibration', type=float)
-    return parser.parse_args()
+COMMAND_BAUD = 9600
+STREAM_BAUD = 115200
+
+# The HX711 pins its output at these when overloaded or when a wire is loose.
+RAW_MAX = 0x7FFFFF
+RAW_MIN = -0x800000
+
+AUTO_ZERO_G = 0.4       # An empty scale reading within this of zero...
+AUTO_ZERO_S = 30.0      # ...for this long is re-zeroed, to follow slow drift.
+SETTLE_TIMEOUT_S = 5.0  # How long a tare or calibration waits for a steady load
+
+
+class ScaleFault(Exception):
+    """The scale is connected but can't give a usable reading."""
+
+
+class WeightFilter:
+    """
+    Follows a changing load immediately and averages only while it is steady.
+
+    A fixed-length average has to choose between slow and noisy. Here a reading
+    away from the current average means the load moved, so the old readings are
+    dropped and the new value shows at once. Once readings agree for SETTLED_S
+    the weight is locked and reported as stable.
+
+    Works in raw counts, so taring and calibrating don't disturb it.
+    """
+    MOVED_G = 1.0       # Further than this from the average: the load changed
+    SPREAD_G = 1.0      # Most a settled set of readings may differ by
+    DRIFT_G = 0.4       # Most the later half may differ from the earlier half
+    HOLD_G = 0.25       # A locked weight only changes by more than this
+    WINDOW_S = 1.0      # Longest average
+    SETTLED_S = 0.25    # Readings must agree for at least this long
+    BLOCK_S = 0.035     # At 80 readings a second, average to about 25 first
+
+    def __init__(self):
+        self.window = deque()   # (time, raw, conversions)
+        self.block = []
+        self.block_at = None
+        self.locked = None
+
+    def add(self, t, raw, counts_per_gram, conversions=1):
+        """Take a reading. Returns True when there is a new value to report."""
+        self.block.append(raw)
+        if self.block_at is not None and t - self.block_at < self.BLOCK_S:
+            return False
+        self.block_at = t
+        value = sum(self.block) / len(self.block)
+        conversions *= len(self.block)
+        self.block = []
+
+        gram = abs(counts_per_gram)
+        if self.window and abs(value - self.mean()) > self.MOVED_G * gram:
+            self.window.clear()
+        self.window.append((t, value, conversions))
+        while t - self.window[0][0] > self.WINDOW_S:
+            self.window.popleft()
+
+        if self.locked is not None and abs(self.mean() - self.locked) > self.HOLD_G * gram:
+            self.locked = None
+        if self.locked is None and self._settled(gram):
+            self.locked = self.mean()
+        return True
+
+    def _settled(self, gram):
+        # The HX711's own filter takes 4 conversions to reach a new value, so
+        # fewer than that can agree with each other and still be wrong.
+        if len(self.window) < 2 or sum(w[2] for w in self.window) < 4 or self.span() < self.SETTLED_S:
+            return False
+        values = [w[1] for w in self.window]
+        half = len(values) // 2
+        drift = sum(values[half:]) / (len(values) - half) - sum(values[:half]) / half
+        return max(values) - min(values) <= self.SPREAD_G * gram and abs(drift) <= self.DRIFT_G * gram
+
+    def mean(self):
+        return sum(w[1] for w in self.window) / len(self.window)
+
+    def span(self):
+        return self.window[-1][0] - self.window[0][0] if self.window else 0.0
+
+    @property
+    def stable(self):
+        return self.locked is not None
+
+    @property
+    def raw(self):
+        return self.locked if self.stable else self.mean()
+
+    def reset(self):
+        self.__init__()
+
+
+# --- Saved tare and calibration ---------------------------------------------
 
 def load_config():
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r') as f:
-                return json.load(f)
-        except:
-            pass
-    return {}
+    try:
+        with open(CONFIG_FILE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        print(f"Ignoring unreadable {CONFIG_FILE}: {e}", file=sys.stderr)
+        return {}
 
-def save_config(config):
-    with open(CONFIG_FILE, 'w') as f:
-        json.dump(config, f, indent=2)
 
 def get_device_config(port):
-    cfg = load_config()
-    # Default calibration factor 420.0, tare 0
-    return cfg.get(port, {"tare_offset": 0, "calibration_factor": 420.0})
+    saved = load_config()
+    if port not in saved and len(saved) == 1:
+        # Same scale, new name: ttyUSB0 can come back as ttyUSB1 after a USB
+        # drop, and the default calibration would be wrong without any sign.
+        return dict(next(iter(saved.values())))
+    return dict(saved.get(port, DEFAULT_CONFIG))
 
-def update_device_config(port, key, value):
-    cfg = load_config()
-    if port not in cfg:
-        cfg[port] = {"tare_offset": 0, "calibration_factor": 420.0}
-    cfg[port][key] = value
-    save_config(cfg)
 
-def send_command(port, cmd, timeout=2):
-    try:
-        s = serial.Serial(port, 9600, timeout=timeout)
-        time.sleep(2) # Wait for auto-reset if needed (some Arduinos reset on open)
-        s.reset_input_buffer()
-        
-        # Send command char
-        s.write(cmd.encode('utf-8'))
-        
-        # Read line
-        line = s.readline().decode('utf-8').strip()
-        s.close()
-        return line
-    except Exception as e:
+def save_device_config(port, config):
+    # Written to the side and swapped in, so losing power can't leave half a file.
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({port: config}, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, CONFIG_FILE)
+
+
+# --- Serial link --------------------------------------------------------------
+
+def parse_stream_line(line):
+    """The raw reading from "W<raw>*<check>", or None if the line is damaged."""
+    match = re.fullmatch(r"W(-?\d+)\*([0-9A-F]{2})", line)
+    if not match:
+        return None
+    check = 0
+    for ch in match.group(1):
+        check ^= ord(ch)
+    return int(match.group(1)) if check == int(match.group(2), 16) else None
+
+
+class ScaleLink:
+    """An open scale. Streams if the firmware can, otherwise asks for each reading."""
+
+    def __init__(self, port):
+        import serial
+        self.ser = serial.Serial(port, COMMAND_BAUD, timeout=0.25)
+        self.streaming = False
+        self.firmware = self._identify()
+
+    def _identify(self):
+        # Opening the port restarts most boards. Wait for them to say they are up
+        # rather than sending to the bootloader.
+        if not self._wait_for("BOOT_OK", 2.5):
+            # It didn't restart, so it may still be streaming from last time.
+            self._set_baud(STREAM_BAUD)
+            self.ser.write(b"X")
+            self.ser.flush()
+            time.sleep(0.05)
+            self._set_baud(COMMAND_BAUD)
+        for _ in range(3):
+            self.ser.write(b"V")
+            line = self._wait_for("SCALE_FW", 0.75)
+            if line:
+                return line
         return None
 
-def discover():
-    devices = []
-    ports = serial.tools.list_ports.comports()
-    for p in ports:
-        try:
-            # Quick check
-            resp = send_command(p.device, "V", timeout=2)
-            
-            if resp and "SCALE_FW" in resp:
-                devices.append({
-                    "identifier": p.device,
-                    "model": "Arduino Scale",
-                    "firmware": resp,
-                    "type": "SCALE",
-                    "connected": True
-                })
-        except:
-            continue
-    print(json.dumps(devices))
+    def _set_baud(self, baud):
+        self.ser.baudrate = baud
+        self.ser.reset_input_buffer()
 
-def read_raw(port):
-    resp = send_command(port, "R", timeout=3)
-    if resp:
-        try:
-            return int(resp)
-        except:
-            pass
-    return None
+    def _readline(self):
+        return self.ser.readline().decode("ascii", "replace").strip()
 
-def read_weight(port):
-    if not port:
-        print(json.dumps({"error": "No port specified"}))
-        return
+    def _wait_for(self, text, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = self._readline()
+            if text in line:
+                return line[line.index(text):]
+        return None
 
-    raw = read_raw(port)
-    if raw is not None:
-        config = get_device_config(port)
-        tare = config.get("tare_offset", 0)
-        cal = config.get("calibration_factor", 420.0)
-        
-        if cal == 0: cal = 1 # Avoid div by zero
-        
-        weight = (raw - tare) / cal
-        
-        print(json.dumps({
-            "weight": round(weight, 2), 
-            "unit": "g", 
-            "raw": raw,
-            "tare": tare,
-            "cal_factor": cal
-        }))
+    def start(self):
+        """Switch to streaming. Older firmware ignores this and is polled instead."""
+        self.ser.write(b"S")
+        if self._wait_for("STREAM", 0.5):
+            self.streaming = True
+            self._set_baud(STREAM_BAUD)
+        self.ser.timeout = 2.0
+
+    def read(self):
+        """The next (raw, conversions). None if a line was damaged. Raises ScaleFault."""
+        if not self.streaming:
+            self.ser.write(b"R")
+        line = self._readline()
+        if not line:
+            self.ser.reset_input_buffer()   # A late answer would belong to this request
+            raise ScaleFault("No answer from the scale")
+        if "ERR_TIMEOUT" in line:
+            raise ScaleFault("The load cell amplifier isn't answering")
+        if self.streaming:
+            raw, conversions = parse_stream_line(line), 1
+        else:
+            raw, conversions = (int(line) if re.fullmatch(r"-?\d+", line) else None), 5
+        if raw is None:
+            return None
+        # Older firmware reports a failed read as 0.
+        if raw == 0 or raw >= RAW_MAX or raw <= RAW_MIN:
+            raise ScaleFault("Reading out of range. Check the load and the wiring")
+        return raw, conversions
+
+    def close(self):
+        self.ser.close()
+
+
+# --- Commands -------------------------------------------------------------------
+
+def emit(message):
+    print(json.dumps(message), flush=True)
+
+
+def to_grams(raw, config):
+    return (raw - config["tare_offset"]) / (config["calibration_factor"] or 1)
+
+
+def apply_command(request, raw, port, config):
+    """Tare or calibrate from a settled raw reading. Returns the reply."""
+    reply = {"requestId": request.get("requestId"), "success": True}
+    if request["cmd"] == "tare":
+        config["tare_offset"] = round(raw)
+        reply.update(type="tare_complete", data={"value": config["tare_offset"]})
     else:
-        print(json.dumps({"error": "Failed to read from scale"}))
+        factor = (raw - config["tare_offset"]) / request["weight"]
+        # A real load cell gives hundreds of counts per gram. Near zero means
+        # nothing was on the scale, and saving it would ruin every later weight.
+        if abs(factor) < 1:
+            return dict(reply, type="calibration_complete", success=False,
+                        message="Put the known weight on the scale first")
+        config["calibration_factor"] = factor
+        reply.update(type="calibration_complete", data={"factor": factor})
+    save_device_config(port, config)
+    return reply
 
-def tare_scale(port):
-    if not port:
-        print(json.dumps({"error": "No port specified"}))
-        return
-
-    raw = read_raw(port)
-    if raw is not None:
-        update_device_config(port, "tare_offset", raw)
-        print(json.dumps({"success": True, "message": "Tare set", "value": raw}))
-    else:
-        print(json.dumps({"error": "Failed to read for tare"}))
-
-def calibrate_scale(port, known_weight):
-    if not port or known_weight is None:
-        print(json.dumps({"error": "Port and known weight required"}))
-        return
-
-    raw = read_raw(port)
-    if raw is not None:
-        config = get_device_config(port)
-        tare = config.get("tare_offset", 0)
-        
-        # formula: weight = (raw - tare) / factor
-        # factor = (raw - tare) / weight
-        
-        if known_weight == 0:
-            print(json.dumps({"error": "Known weight cannot be zero"}))
-            return
-            
-        factor = (raw - tare) / known_weight
-        update_device_config(port, "calibration_factor", factor)
-        
-        print(json.dumps({
-            "success": True, 
-            "message": "Calibration complete", 
-            "factor": factor,
-            "raw": raw,
-            "tare": tare
-        }))
-    else:
-        print(json.dumps({"error": "Failed to read for calibration"}))
 
 def monitor(port):
-    import select
-    
-    if not port:
-        print("ERROR: Port required for monitor", file=sys.stderr)
-        return
+    commands = queue.Queue()
 
-    print(f"Scale Monitor Started on {port} (Ctrl+C to stop)", file=sys.stderr)
-    
-    ser = None
+    def read_commands():
+        for line in sys.stdin:
+            try:
+                commands.put(json.loads(line))
+            except ValueError as e:
+                print(f"Ignoring command: {e}", file=sys.stderr)
+        os._exit(0)     # The kiosk service is gone; free the port.
+
+    link = ScaleLink(port)
+    if not link.firmware:
+        sys.exit("Not a scale")
+    link.start()
+    emit({"type": "connected", "firmware": link.firmware, "streaming": link.streaming})
+    threading.Thread(target=read_commands, daemon=True).start()
+
     config = get_device_config(port)
-    raw_history = deque()
-    
-    stable_zero_start = None
-    
+    saved_tare = config["tare_offset"]
+    readings = WeightFilter()
+    pending = None
+    zero_since = None
+
     while True:
+        now = time.monotonic()
+        if pending is None and not commands.empty():
+            request = commands.get()
+            weight = request.get("weight")
+            if request.get("cmd") == "calibrate" and not (isinstance(weight, (int, float)) and weight > 0):
+                emit({"type": "calibration_complete", "requestId": request.get("requestId"),
+                      "success": False, "message": "Invalid weight"})
+            elif request.get("cmd") in ("tare", "calibrate"):
+                pending = dict(request, deadline=now + SETTLE_TIMEOUT_S)
+
         try:
-            # 1. Manage Connection
-            if ser is None:
-                ser = serial.Serial(port, 9600, timeout=2)
-                time.sleep(2) # Wait for auto-reset on connect
-                ser.reset_input_buffer()
-            
-            # 2. Check for Incoming Commands (Stdin)
-            # Non-blocking check
-            if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
-                line = sys.stdin.readline()
-                if line:
-                    try:
-                        cmd_req = json.loads(line)
-                        cmd = cmd_req.get('cmd')
-                        req_id = cmd_req.get('requestId')
-                        
-                        if cmd == 'tare':
-                            # Perform Tare: Read RAW specifically for this? 
-                            # We can just do a read right now.
-                            ser.reset_input_buffer()
-                            ser.write(b'R')
-                            resp = ser.readline().decode('utf-8').strip()
-                            if resp:
-                                try:
-                                    raw_val = int(resp)
-                                    config['tare_offset'] = raw_val
-                                    save_config({port: config}) # Current logic saves entire file, need to be careful? 
-                                    # actually save_config expects full config object? 
-                                    # The helper update_device_config loads file, updates, saves.
-                                    # We should just call update_device_config logic but efficiently.
-                                    # Re-using local helper for safety:
-                                    update_device_config(port, "tare_offset", raw_val)
-                                    
-                                    # Reload local config variable
-                                    config = get_device_config(port)
-                                    
-                                    print(json.dumps({
-                                        "type": "tare_complete",
-                                        "requestId": req_id,
-                                        "success": True,
-                                        "data": {"value": raw_val}
-                                    }))
-                                except Exception as e:
-                                    print(json.dumps({
-                                        "type": "tare_complete",
-                                        "requestId": req_id,
-                                        "success": False,
-                                        "message": str(e)
-                                    }))
-                            else:
-                                print(json.dumps({
-                                    "type": "tare_complete",
-                                    "requestId": req_id,
-                                    "success": False,
-                                    "message": "No response from scale"
-                                }))
-                                
-                        elif cmd == 'calibrate':
-                            weight = float(cmd_req.get('weight', 0))
-                            if weight <= 0:
-                                print(json.dumps({
-                                        "type": "calibration_complete",
-                                        "requestId": req_id,
-                                        "success": False,
-                                        "message": "Invalid weight"
-                                }))
-                            else:
-                                ser.reset_input_buffer()
-                                ser.write(b'R')
-                                resp = ser.readline().decode('utf-8').strip()
-                                if resp:
-                                    try:
-                                        raw_val = int(resp)
-                                        tare = config.get("tare_offset", 0)
-                                        factor = (raw_val - tare) / weight
-                                        
-                                        update_device_config(port, "calibration_factor", factor)
-                                        config = get_device_config(port)
-                                        
-                                        print(json.dumps({
-                                            "type": "calibration_complete",
-                                            "requestId": req_id,
-                                            "success": True,
-                                            "data": {"factor": factor}
-                                        }))
-                                    except Exception as e:
-                                        print(json.dumps({
-                                            "type": "calibration_complete",
-                                            "requestId": req_id,
-                                            "success": False,
-                                            "message": str(e)
-                                        }))
-                        
-                        sys.stdout.flush()
-                        
-                    except Exception as e:
-                        print(f"Error processing command: {e}", file=sys.stderr)
+            reading = link.read()
+        except ScaleFault as e:
+            readings.reset()
+            zero_since = None
+            emit({"type": "fault", "message": str(e)})
+            reading = None
 
-            # 3. Regular Polling
-            ser.write(b'R')
-            line = ser.readline().decode('utf-8').strip()
-            
-            if line:
-                try:
-                    raw = int(line)
-                    # Median Filter
-                    raw_history.append(raw)
-                    if len(raw_history) > 3: # Keep window small for responsiveness
-                         raw_history.popleft()
-                    
-                    sorted_raw = sorted(raw_history)
-                    filtered_raw = sorted_raw[len(sorted_raw) // 2]
-                    
-                    # Use current in-memory config
-                    tare = config.get("tare_offset", 0)
-                    cal = config.get("calibration_factor", 420.0)
-                    if cal == 0: cal = 1
-                    
-                    weight = (filtered_raw - tare) / cal
-                    
-                    # Stable Zero Algorithm
-                    if abs(weight) <= 0.4:
-                        if stable_zero_start is None:
-                            stable_zero_start = time.time()
-                        elif time.time() - stable_zero_start >= 30.0:
-                            print(f"Auto-tare triggered: Weight {weight:.2f}g stable near 0 for 30s", file=sys.stderr)
-                            # Update Tare
-                            config['tare_offset'] = filtered_raw
-                            update_device_config(port, "tare_offset", filtered_raw)
-                            stable_zero_start = None
-                    else:
-                        stable_zero_start = None
+        fresh = False
+        if reading:
+            now = time.monotonic()
+            fresh = readings.add(now, reading[0], config["calibration_factor"], reading[1])
 
-                    # Output weight
-                    print(f"WEIGHT:{weight:.2f} (Raw: {filtered_raw})")
-                    sys.stdout.flush()
-                except ValueError:
-                    pass
-            
-            time.sleep(0.05)
+        if pending:
+            # Calibration sets the accuracy of every later weight: use a full average.
+            wait_for = 0.8 if pending["cmd"] == "calibrate" else 0
+            if readings.stable and readings.span() >= wait_for:
+                emit(apply_command(pending, readings.mean(), port, config))
+                saved_tare = config["tare_offset"]
+                readings.locked = readings.mean()
+                pending, fresh = None, True
+            elif now > pending["deadline"]:
+                kind = "tare" if pending["cmd"] == "tare" else "calibration"
+                emit({"type": f"{kind}_complete", "requestId": pending.get("requestId"),
+                      "success": False, "message": "The scale didn't settle. Keep it still and try again"})
+                pending = None
 
+        if not fresh:
+            continue
+
+        grams = to_grams(readings.raw, config)
+        if readings.stable and abs(grams) <= AUTO_ZERO_G:
+            zero_since = zero_since or now
+            if now - zero_since >= AUTO_ZERO_S:
+                config["tare_offset"] = round(readings.mean())
+                zero_since = None
+                # Drift is tiny and constant; don't wear out the SD card over it.
+                if abs(config["tare_offset"] - saved_tare) > 0.5 * abs(config["calibration_factor"]):
+                    save_device_config(port, config)
+                    saved_tare = config["tare_offset"]
+        else:
+            zero_since = None
+
+        emit({"type": "weight", "grams": round(grams, 1) + 0.0, "stable": readings.stable})
+
+
+def discover():
+    import serial.tools.list_ports
+    devices = []
+    for p in serial.tools.list_ports.comports():
+        try:
+            link = ScaleLink(p.device)
+            link.close()
         except Exception as e:
-            print(f"Error reading scale: {e}", file=sys.stderr)
-            if ser:
-                try:
-                    ser.close()
-                except:
-                    pass
-                ser = None
-            time.sleep(2) # Wait before reconnect attempt
+            print(f"Skipping {p.device}: {e}", file=sys.stderr)
+            continue
+        if link.firmware:
+            devices.append({
+                "identifier": p.device,
+                "model": "Arduino Scale",
+                "firmware": link.firmware,
+                "type": "SCALE",
+                "connected": True
+            })
+    print(json.dumps(devices))
 
-if __name__ == '__main__':
-    args = get_args()
-    if args.command == 'discover':
+
+def once(command, port, weight):
+    """Read, tare or calibrate from the command line. Stop the kiosk service first."""
+    link = ScaleLink(port)
+    link.start()
+    config = get_device_config(port)
+    readings = WeightFilter()
+    deadline = time.monotonic() + SETTLE_TIMEOUT_S
+    while not (readings.stable and readings.span() >= 0.8):
+        if time.monotonic() > deadline:
+            sys.exit("The scale didn't settle")
+        reading = link.read()
+        if reading:
+            readings.add(time.monotonic(), reading[0], config["calibration_factor"], reading[1])
+    if command == "read":
+        print(json.dumps({"weight": round(to_grams(readings.mean(), config), 2), "unit": "g",
+                          "raw": round(readings.mean()), **config}))
+    else:
+        print(json.dumps(apply_command({"cmd": command, "weight": weight}, readings.mean(), port, config)))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["discover", "monitor", "read", "tare", "calibrate"])
+    parser.add_argument("--port", help="Serial port")
+    parser.add_argument("--weight", help="Known weight in grams, for calibrate", type=float)
+    args = parser.parse_args()
+
+    if args.command != "discover" and not args.port:
+        parser.error("--port is required")
+    if args.command == "calibrate" and not (args.weight or 0) > 0:
+        parser.error("--weight must be more than 0")
+
+    if args.command == "discover":
         discover()
-    elif args.command == 'read':
-        read_weight(args.port)
-    elif args.command == 'tare':
-        tare_scale(args.port)
-    elif args.command == 'calibrate':
-        calibrate_scale(args.port, args.weight)
-    elif args.command == 'monitor':
-        monitor(args.port)
-    elif args.command == 'status':
-         try:
-            s = serial.Serial(args.port, 9600, timeout=1)
-            s.close()
-            print(json.dumps({"status": "ONLINE"}))
-         except:
-            print(json.dumps({"status": "OFFLINE"}))
+    elif args.command == "monitor":
+        try:
+            monitor(args.port)
+        except OSError as e:    # serial.SerialException is one: unplugged
+            sys.exit(f"Lost the scale: {e}")
+    else:
+        once(args.command, args.port, args.weight)
