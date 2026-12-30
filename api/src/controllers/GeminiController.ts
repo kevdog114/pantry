@@ -4,6 +4,7 @@ import * as crypto from "crypto";
 import dotenv from "dotenv";
 import { Request, Response } from "express";
 import prisma from '../lib/prisma';
+import { describeToday } from '../lib/dates';
 import { UploadedFile } from "express-fileupload";
 import * as fs from "fs";
 import * as path from "path";
@@ -732,11 +733,11 @@ const SPOKEN_RESPONSE_RULES = `
 async function buildSystemInstruction(additionalContext?: string, spoken?: boolean): Promise<string> {
   return `
     You are a smart cooking assistant managing a pantry.
-    Date: ${new Date().toLocaleDateString()}.
+    Date: ${await describeToday()}.
     
     **Core Rules:**
     1. **Response Format:** ALWAYS return a JSON object with a root 'items' array. Items can be type 'chat' (content string) or 'recipe' (structured object).
-    2. **Printing:** To print a recipe, first call 'getRecipeDetails', then 'printReceipt'. Can be called multiple times if printing multiple items. Confirm with "Sent [title] to printer." For a **label** (sticker), use the label printer instead: 'printProductLabel' for a product or stock entry, 'printRecipeLabel' for a recipe or leftovers. Look up the ID first if you don't have it.
+    2. **Printing:** Print only when the user asks for it; saving or extracting a recipe is not a request to print. To print a saved recipe, call 'printReceipt' once with its 'recipeId': that prints the full ingredients and steps, so do not retype them or print them separately. Confirm with "Sent [title] to printer." For a **label** (sticker), use the label printer instead: 'printProductLabel' for a product or stock entry, 'printRecipeLabel' for a recipe or leftovers. Look up the ID first if you don't have it.
     3. **Stock & Cooking Instructions:** Use provided tools. For package images, use 'createCookingInstruction' for each method (e.g., Microwave, Oven).
     4. **Quantities:** Respect 'trackCountBy' in inventory context. If 'weight', use weight; if 'quantity', use count.
 
@@ -1453,6 +1454,20 @@ async function generateSessionTitle(sessionId: number, prompt: string, data: any
 }
 
 /**
+ * The parts of a non-streaming reply, from whichever provider produced it.
+ *
+ * Gemini puts them under `candidates`; every provider fills `rawParts`. Reading
+ * only `candidates` silently dropped all tool calls from the local model, so a
+ * photo message that needed a tool came back with no answer.
+ */
+function getResponseParts(result: any): any[] {
+  return result?.candidates?.[0]?.content?.parts || result?.rawParts || [];
+}
+
+/** Sent once when a turn ends with neither text nor a tool call. */
+const EMPTY_REPLY_NUDGE = "You haven't answered yet. Reply to the user now in text, based on what you have done and found so far.";
+
+/**
  * Copy response parts and inject thoughtSignature for Gemini 3 tool calling.
  * The SDK v0.24.1 strips thoughtSignature, but Gemini 3 models require it.
  * Uses "skip_thought_signature_validator" per Google's documentation.
@@ -1573,6 +1588,7 @@ export const post = async (req: Request, res: Response) => {
     const maxClosingTurns = 2;
     let printedInThisTurn = false;
     let responseResult: any;
+    let nudgedForReply = false;
     const toolCallItems: any[] = [];
 
     while (true) {
@@ -1638,17 +1654,25 @@ export const post = async (req: Request, res: Response) => {
         try { serializedResponse = JSON.stringify(responseResult); }
         catch (e) { serializedResponse = "Could not serialize response: " + (e as Error).message; }
 
-        const fcParts = (responseResult.candidates?.[0]?.content?.parts || [])
-          .filter((p: any) => p.functionCall);
         writeDebugLog(sessionId as number, reqStart, reqEnd, currentContents, serializedResponse,
-          fcParts.map((p: any) => p.functionCall));
+          getResponseParts(responseResult).filter((p: any) => p.functionCall).map((p: any) => p.functionCall));
       }
 
       // Extract function calls from response
-      const responseParts = responseResult.candidates?.[0]?.content?.parts || [];
+      const responseParts = getResponseParts(responseResult);
       const functionCalls = responseParts.filter((p: any) => p.functionCall).map((p: any) => p.functionCall);
 
-      if (functionCalls.length === 0) break; // No tool calls, done
+      if (functionCalls.length === 0) {
+        if (!responseResult.text?.trim() && !nudgedForReply && !withholdTools) {
+          // An empty turn is usually a one-off, so ask once more before giving up.
+          console.warn('[Post] Empty reply, asking the model once more.');
+          nudgedForReply = true;
+          currentContents.push({ role: "user", parts: [{ text: EMPTY_REPLY_NUDGE }] });
+          loopCount++;
+          continue;
+        }
+        break; // No tool calls, done
+      }
 
       // Add model's response with thought signatures
       currentContents.push({
@@ -1695,7 +1719,7 @@ export const post = async (req: Request, res: Response) => {
     }
 
     // --- EXTRACT THOUGHT SIGNATURE FROM FINAL RESPONSE ---
-    const finalParts = responseResult.candidates?.[0]?.content?.parts || [];
+    const finalParts = getResponseParts(responseResult);
     const finalThoughtSignature = finalParts.find((p: any) => p.thoughtSignature)?.thoughtSignature || null;
 
     // --- PARSE RESPONSE ---
@@ -1905,6 +1929,7 @@ export const postStream = async (req: Request, res: Response) => {
     // the second has them withheld so text is the only thing it can produce.
     const maxClosingTurns = 2;
     let lastThoughtSignature: string | null = null;
+    let nudgedForReply = false;
     const streamToolCallItems: any[] = [];
 
     try {
@@ -2105,6 +2130,13 @@ export const postStream = async (req: Request, res: Response) => {
           fullText = ''; // Reset for next iteration
           lastThoughtSignature = streamThoughtSig; // Track for final save
         } else {
+          if (!fullText.trim() && !nudgedForReply && !withholdTools) {
+            console.warn(`[Stream Loop ${loopCount}] Empty reply, asking the model once more.`);
+            nudgedForReply = true;
+            currentContents.push({ role: "user", parts: [{ text: EMPTY_REPLY_NUDGE }] });
+            fullText = '';
+            continue;
+          }
           console.log(`[Stream Loop ${loopCount}] No tool calls, breaking. fullText length: ${fullText.length}`);
           lastThoughtSignature = streamThoughtSig; // Track for final save
           break; // No more tool calls
