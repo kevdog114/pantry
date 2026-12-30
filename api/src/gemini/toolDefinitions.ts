@@ -282,9 +282,9 @@ export const recipeToolDefinitions = [
                     items: {
                         type: SchemaType.OBJECT,
                         properties: {
-                            name: { type: SchemaType.STRING },
+                            name: { type: SchemaType.STRING, description: "Ingredient, with any prep or substitute in parentheses: 'garlic (finely minced)', 'beef base (or vegetable base)'. Never put the unit here." },
                             amount: { type: SchemaType.NUMBER },
-                            unit: { type: SchemaType.STRING },
+                            unit: { type: SchemaType.STRING, description: "Unit for the amount: cup, tbsp, g, count" },
                             productId: { type: SchemaType.INTEGER, description: "Optional product ID link" }
                         },
                         required: ["name"]
@@ -456,11 +456,12 @@ export const abbreviationToolDefinitions = [
 export const otherToolDefinitions = [
     {
         name: "printReceipt",
-        description: "Print a recipe or list to the receipt printer. Can be called multiple times to print multiple items.",
+        description: "Print to the receipt printer, only when the user asked for a printout. For a saved recipe pass recipeId and nothing else: it prints all ingredients and steps. For anything else (a list, a note) pass title with text or items. Call once per recipe or list.",
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                title: { type: SchemaType.STRING, description: "Title line" },
+                recipeId: { type: SchemaType.INTEGER, description: "ID of a saved recipe to print in full (from searchRecipes, getRecipes or createRecipe)" },
+                title: { type: SchemaType.STRING, description: "Title line, when not printing a saved recipe" },
                 text: { type: SchemaType.STRING, description: "Optional body text" },
                 items: {
                     type: SchemaType.ARRAY,
@@ -468,8 +469,7 @@ export const otherToolDefinitions = [
                     items: { type: SchemaType.STRING }
                 },
                 footer: { type: SchemaType.STRING, description: "Footer text" }
-            },
-            required: ["title"]
+            }
         }
     },
     {

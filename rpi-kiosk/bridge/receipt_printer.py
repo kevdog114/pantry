@@ -3,6 +3,7 @@ import sys
 import json
 import argparse
 import logging
+import re
 import unicodedata
 import usb.core
 import usb.util
@@ -156,13 +157,56 @@ def discover_cmd(args):
         
     print(json.dumps(output))
 
+LINE_WIDTH = 42        # Characters per line, font A on 80 mm paper
+SMALL_LINE_WIDTH = 56  # Same, font B
+
+# The printer only gets ASCII. Anything not listed here is reduced to its base
+# letter or dropped, so every character that carries meaning needs an entry:
+# dropping the dash turned "6–10 min" into "610 min".
+ASCII_EQUIVALENTS = {
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-',
+    '\u2018': "'", '\u2019': "'", '\u201a': "'", '\u2032': "'",
+    '\u201c': '"', '\u201d': '"', '\u201e': '"', '\u2033': '"',
+    '\u2044': '/', '\u00d7': 'x', '\u00f7': '/', '\u2022': '*', '\u00b7': '*',
+    '\u2248': '~', '\u2264': '<=', '\u2265': '>=', '\u00b1': '+/-', '\u2192': '->',
+    '\u00b5': 'u', '\u00e6': 'ae', '\u00c6': 'AE', '\u0153': 'oe', '\u0152': 'OE', '\u00f8': 'o', '\u00d8': 'O',
+    '\u00df': 'ss',
+}
+
+
 def sanitize_text(text):
+    """Reduce text to ASCII without losing numbers, ranges or fractions."""
     if text is None:
         return ""
-    # Replace common symbols that break ascii or look bad as '?'
-    text = str(text).replace('°', ' deg ')
-    # Transliterate accented chars to ASCII (é→e, ñ→n, etc.), drop rest
-    return unicodedata.normalize('NFD', text).encode('ascii', 'ignore').decode()
+    text = str(text)
+    # 350°F -> 350F; a degree sign with no unit still needs a word.
+    text = re.sub(r'\s*\u00b0\s*([FC])\b', r'\1', text)
+    text = text.replace('\u00b0', ' deg')
+    # 1½ -> 1 1/2, not 11/2. NFKD below turns the fraction itself into 1/2.
+    text = re.sub(r'(?<=\d)(?=[\u00bc-\u00be\u2150-\u215e])', ' ', text)
+    text = unicodedata.normalize('NFKD', text)
+    text = ''.join(ASCII_EQUIVALENTS.get(ch, ch) for ch in text)
+    return text.encode('ascii', 'ignore').decode()
+
+
+def item_lines(name, quantity='', width=LINE_WIDTH):
+    """
+    A two-column row: name on the left, quantity right-aligned on the first line.
+
+    Long names wrap under themselves instead of being cut, because the end of
+    an ingredient is where "finely diced" and "or soy sauce" live.
+    """
+    name = sanitize_text(name).strip()
+    quantity = sanitize_text(quantity).strip()
+    name_width = width - len(quantity) - 2 if quantity else width
+    if name_width < 16:
+        # Quantity too long to share a line with the name.
+        return textwrap.wrap(f"{quantity} {name}", width=width, subsequent_indent='  ')
+    lines = textwrap.wrap(name, width=name_width, subsequent_indent='  ') or ['']
+    if quantity:
+        lines[0] = f"{lines[0]:<{name_width}}  {quantity}"
+    return lines
+
 
 def print_receipt_cmd(args):
     try:
@@ -198,181 +242,182 @@ def print_receipt_cmd(args):
         # Initialize printer
         # profile="default" might work for most
         p = Usb(vid, pid, profile="default")
-        
-        # Basic Receipt Formatting
-        p.hw("INIT")
-        
-        # Header
-        if 'title' in data:
-            print("Printing Title...")
-            p.set(align='center', double_height=True, double_width=True)
-            safe_title = sanitize_text(data['title'])
-            wrapped_title = textwrap.fill(safe_title, width=20)
-            p.text(f"{wrapped_title}\n")
-            p.text("\n")
-            
-        # Reset to normal text (Force Clear)
-        p._raw(b'\x1b!\x00') # ESC ! 0 (Normal Font)
-        p._raw(b'\x1d!\x00') # GS ! 0 (Normal Size)
-        p.set(align='left', font='a')
+        render_receipt(p, data)
+        print("Done.")
 
-        # Date/Time
-        if 'date' in data:
-            p.set(align='center')
-            p.text(f"{data['date']}\n")
-            p.text("\n")
-            p.set(align='left')
+    except Exception as e:
+        logger.error(f"Print failed: {e}")
+        print(f"CRITICAL ERROR: {e}") 
+        sys.exit(1)
+
+def render_receipt(p, data):
+    """Draw a receipt on an open python-escpos printer."""
+    # Basic Receipt Formatting
+    p.hw("INIT")
+    
+    # Header
+    if 'title' in data:
+        print("Printing Title...")
+        p.set(align='center', double_height=True, double_width=True)
+        safe_title = sanitize_text(data['title'])
+        wrapped_title = textwrap.fill(safe_title, width=20)
+        p.text(f"{wrapped_title}\n")
+        p.text("\n")
         
-        # Body Text
-        if 'text' in data:
-            print("Printing Text Body...")
-            safe_text = sanitize_text(data['text'])
-            for line in safe_text.splitlines():
-                if line:
-                    wrapped_text = textwrap.fill(line, width=42)
-                    p.text(f"{wrapped_text}\n")
+    # Reset to normal text (Force Clear)
+    p._raw(b'\x1b!\x00') # ESC ! 0 (Normal Font)
+    p._raw(b'\x1d!\x00') # GS ! 0 (Normal Size)
+    p.set(align='left', font='a')
+
+    # Date/Time
+    if 'date' in data:
+        p.set(align='center')
+        p.text(f"{sanitize_text(data['date'])}\n")
+        if data.get('yield'):
+            p.text(f"Yield: {sanitize_text(data['yield'])}\n")
+        p.text("\n")
+        p.set(align='left')
+    
+    # Body Text
+    if 'text' in data:
+        print("Printing Text Body...")
+        safe_text = sanitize_text(data['text'])
+        for line in safe_text.splitlines():
+            if line:
+                wrapped_text = textwrap.fill(line, width=LINE_WIDTH)
+                p.text(f"{wrapped_text}\n")
+            else:
+                p.text("\n")
+        
+    # Key-Value pairs if provided
+    if isinstance(data.get('items'), list) and data['items']:
+        print("Printing Items...")
+        p.text("-" * LINE_WIDTH + "\n")
+        heading = sanitize_text(data.get('itemsHeading', 'INGREDIENTS:'))
+        if heading:
+            p.text(f"{heading}\n")
+        for item in data['items']:
+            if isinstance(item, dict):
+                lines = item_lines(item.get('name', ''), item.get('quantity', ''))
+            else:
+                lines = item_lines(item)
+            for line in lines:
+                p.text(f"{line}\n")
+        p.text("-" * LINE_WIDTH + "\n")
+
+    # Recipe Steps
+    if isinstance(data.get('steps'), list) and data['steps']:
+        print(f"Printing {len(data['steps'])} steps...")
+        p.text("INSTRUCTIONS:\n")
+        for i, step in enumerate(data['steps']):
+            print(f"Printing step {i+1}...")
+            # Step object: action, text, note
+            if not isinstance(step, dict):
+                step = {'text': step}
+            action = sanitize_text(step.get('action') or '').upper()
+            text = step.get('text') or ''
+            note = step.get('note') or ''
+
+            # Sanitize text
+            safe_text = sanitize_text(text)
+            paragraphs = safe_text.splitlines()
+
+            # If we have an action but no text, we still need to print the action
+            if action and not paragraphs:
+                 p.set(bold=True)
+                 p.text(f"{action}\n")
+                 p.set(bold=False)
+
+            for i, paragraph in enumerate(paragraphs):
+                # For the very first paragraph, if we have an action, incorporate it
+                if action and i == 0:
+                    indent = f"{action} "
+                    # Wrap with the action as indentation for the first line
+                    lines = textwrap.wrap(paragraph, width=LINE_WIDTH, initial_indent=indent)
+                    
+                    # Print first line carefully to bold the action
+                    if lines:
+                        first_line = lines[0]
+                        # Just to be safe, ensure it starts with what we expect
+                        if first_line.startswith(indent):
+                            p.set(bold=True)
+                            p.text(f"{action} ")
+                            p.set(bold=False)
+                            p.text(f"{first_line[len(indent):]}\n")
+                        else:
+                            # Fallback if textwrap did something unexpected
+                            p.text(f"{first_line}\n")
+                            
+                        # Print remaining lines
+                        for line in lines[1:]:
+                            p.text(f"{line}\n")
                 else:
-                    p.text("\n")
-            
-        # Key-Value pairs if provided
-        if 'items' in data and isinstance(data['items'], list):
-            print("Printing Items...")
-            p.text("-" * 42 + "\n")
-            p.text("INGREDIENTS:\n")
-            for item in data['items']:
-                if isinstance(item, dict):
-                    name = sanitize_text(item.get('name', ''))
-                    qty = sanitize_text(item.get('quantity', ''))
-                    # Truncate to ensure alignment
-                    name = name[:28]
-                    p.text(f"{name:<28} {qty:>12}\n")
-                else:
-                    p.text(f"{sanitize_text(item)}\n")
-            p.text("-" * 42 + "\n")
-
-        # Recipe Steps
-        if 'steps' in data and isinstance(data['steps'], list):
-            print(f"Printing {len(data['steps'])} steps...")
-            p.text("INSTRUCTIONS:\n")
-            for i, step in enumerate(data['steps']):
-                print(f"Printing step {i+1}...")
-                # Step object: action, text, note
-                action = step.get('action', '').upper()
-                text = step.get('text', '')
-                note = step.get('note', '')
-
-                # Sanitize text
-                safe_text = sanitize_text(text)
-                paragraphs = safe_text.splitlines()
-
-                # If we have an action but no text, we still need to print the action
-                if action and not paragraphs:
-                     p.set(bold=True)
-                     p.text(f"{action}\n")
-                     p.set(bold=False)
-
-                for i, paragraph in enumerate(paragraphs):
-                    # For the very first paragraph, if we have an action, incorporate it
-                    if action and i == 0:
-                        indent = f"{action} "
-                        # Wrap with the action as indentation for the first line
-                        lines = textwrap.wrap(paragraph, width=42, initial_indent=indent)
-                        
-                        # Print first line carefully to bold the action
-                        if lines:
-                            first_line = lines[0]
-                            # Just to be safe, ensure it starts with what we expect
-                            if first_line.startswith(indent):
-                                p.set(bold=True)
-                                p.text(f"{action} ")
-                                p.set(bold=False)
-                                p.text(f"{first_line[len(indent):]}\n")
-                            else:
-                                # Fallback if textwrap did something unexpected
-                                p.text(f"{first_line}\n")
-                                
-                            # Print remaining lines
-                            for line in lines[1:]:
-                                p.text(f"{line}\n")
+                    # Subsequent paragraphs or no action
+                    if paragraph:
+                        lines = textwrap.wrap(paragraph, width=LINE_WIDTH)
+                        for line in lines:
+                            p.text(f"{line}\n")
                     else:
-                        # Subsequent paragraphs or no action
-                        if paragraph:
-                            lines = textwrap.wrap(paragraph, width=42)
+                        p.text("\n")
+            
+            if note:
+                p.set(font='b')
+                safe_note = sanitize_text(note)
+                
+                paragraphs = safe_note.splitlines()
+                prefix = "  Note: "
+
+                for i, para in enumerate(paragraphs):
+                    if i == 0:
+                        if para:
+                            lines = textwrap.wrap(para, width=SMALL_LINE_WIDTH, initial_indent=prefix, subsequent_indent=" " * len(prefix))
+                            for line in lines:
+                                p.text(f"{line}\n")
+                        else:
+                            p.text(f"{prefix}\n")
+                    else:
+                        if para:
+                            indent = " " * len(prefix)
+                            lines = textwrap.wrap(para, width=SMALL_LINE_WIDTH, initial_indent=indent, subsequent_indent=indent)
                             for line in lines:
                                 p.text(f"{line}\n")
                         else:
                             p.text("\n")
                 
-                if note:
-                    p.set(font='b')
-                    safe_note = sanitize_text(note)
-                    
-                    paragraphs = safe_note.splitlines()
-                    prefix = "  Note: "
-
-                    for i, para in enumerate(paragraphs):
-                        if i == 0:
-                            if para:
-                                lines = textwrap.wrap(para, width=56, initial_indent=prefix, subsequent_indent=" " * len(prefix))
-                                for line in lines:
-                                    p.text(f"{line}\n")
-                            else:
-                                p.text(f"{prefix}\n")
-                        else:
-                            if para:
-                                indent = " " * len(prefix)
-                                lines = textwrap.wrap(para, width=56, initial_indent=indent, subsequent_indent=indent)
-                                for line in lines:
-                                    p.text(f"{line}\n")
-                            else:
-                                p.text("\n")
-                    
-                    p.set(font='a')
-                
-                p.text("\n")
-            p.text("-" * 42 + "\n")
-
-        # Safe Temps
-        if 'safeTemps' in data and isinstance(data['safeTemps'], list):
-            print("Printing Safe Temps...")
-            p.text("SAFE COOKING TEMPS:\n")
-            for item in data['safeTemps']:
-                name = item.get('item', '')
-                temp = item.get('temperature', '')
-                # Sanitize temp (replace degrees symbol first)
-                safe_temp = sanitize_text(temp)
-                
-                # Truncate name if too long for the column
-                safe_name = name[:28]
-                p.text(f"{safe_name:<28} {safe_temp:>12}\n")
-            p.text("-" * 42 + "\n")
-
-        # QR Code
-        if 'qrData' in data:
-            print("Printing QR...")
-            p.set(align='center')
-            try:
-                p.qr(data['qrData'], size=8)
-            except Exception as qr_err:
-                 print(f"QR Error: {qr_err}")
+                p.set(font='a')
+            
             p.text("\n")
+        p.text("-" * LINE_WIDTH + "\n")
 
-        # Footer
-        print("Printing Footer...")
-        p.text("\n")
+    # Safe Temps
+    if isinstance(data.get('safeTemps'), list) and data['safeTemps']:
+        print("Printing Safe Temps...")
+        p.text("SAFE COOKING TEMPS:\n")
+        for item in data['safeTemps']:
+            for line in item_lines(item.get('item', ''), item.get('temperature', '')):
+                p.text(f"{line}\n")
+        p.text("-" * LINE_WIDTH + "\n")
+
+    # QR Code
+    if 'qrData' in data:
+        print("Printing QR...")
         p.set(align='center')
-        p.text(f"{data.get('footer', 'Pantry Kiosk')}\n")
-        
-        # Cut
-        print("Cutting...")
-        p.cut()
-        print("Done.")
-        
-    except Exception as e:
-        logger.error(f"Print failed: {e}")
-        print(f"CRITICAL ERROR: {e}") 
-        sys.exit(1)
+        try:
+            p.qr(data['qrData'], size=8)
+        except Exception as qr_err:
+             print(f"QR Error: {qr_err}")
+        p.text("\n")
+
+    # Footer
+    print("Printing Footer...")
+    p.text("\n")
+    p.set(align='center')
+    p.text(f"{sanitize_text(data.get('footer', 'Pantry Kiosk'))}\n")
     
+    # Cut
+    print("Cutting...")
+    p.cut()
+
 def status_cmd(args):
     # Just check if we can find it via USB scanning
     # python-escpos doesn't easily give status without claiming interface, 
@@ -385,7 +430,7 @@ def status_cmd(args):
             target_vid = int(parts[1], 16)
             target_pid = int(parts[2], 16)
             
-            printers = get_usb_printers()
+            printers, _ = get_usb_printers()
             found = False
             for p in printers:
                 if p['vendor_id'] == target_vid and p['product_id'] == target_pid:

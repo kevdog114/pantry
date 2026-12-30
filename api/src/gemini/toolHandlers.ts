@@ -4,9 +4,10 @@
  * between streaming and non-streaming endpoints.
  */
 import prisma from '../lib/prisma';
+import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate } from '../lib/dates';
 import { isAudioTool, callAudioTool } from '../ai/mcp/homeAudio';
 import { WeatherService } from '../services/WeatherService';
-import { printStockLabelById, printRecipeLabelById } from "../controllers/labelPrinterController";
+import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById } from "../controllers/labelPrinterController";
 import { sendNotificationToUser } from '../controllers/PushController';
 import {
     generateReceiptSteps,
@@ -39,23 +40,10 @@ function stableStringify(value: any): string {
     return JSON.stringify(value);
 }
 
-/**
- * Date utility: Add days to a date
- */
-function addDays(dt: Date, days: number): Date {
-    const newDt = new Date(dt);
-    newDt.setDate(newDt.getDate() + days);
-    return newDt;
-}
-
-/**
- * Date utility: Calculate days between two dates
- */
-function daysBetween(dt1: Date, dt2: Date): number {
-    const one = new Date(dt1); one.setHours(0, 0, 0, 0);
-    const two = new Date(dt2); two.setHours(0, 0, 0, 0);
-    const diff = one.getTime() - two.getTime();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
+/** Whole days from today (household timezone) to a stored calendar date. */
+async function daysFromToday(date: Date): Promise<number> {
+    const start = await calendarDateFromToday(0);
+    return Math.round((date.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 /**
@@ -227,12 +215,15 @@ async function runToolHandler(
 
             case "getStockExpiringSoon": {
                 const lookAheadDays = args.days || 7;
-                const futureDate = new Date();
-                futureDate.setDate(futureDate.getDate() + lookAheadDays);
+                // Dates sit at noon UTC, so start from the beginning of today or
+                // whatever expires today is left out.
+                const startOfToday = await calendarDateFromToday(0);
+                startOfToday.setUTCHours(0, 0, 0, 0);
+                const futureDate = await calendarDateFromToday(lookAheadDays);
                 const expiringStock = await prisma.stockItem.findMany({
                     where: {
                         expirationDate: {
-                            gte: new Date(),
+                            gte: startOfToday,
                             lte: futureDate
                         },
                         quantity: { gt: 0 }
@@ -277,7 +268,7 @@ async function runToolHandler(
                         quantity: args.quantity,
                         unit: args.unit || null,
                         expirationDate: args.expirationDate
-                            ? new Date(args.expirationDate.includes('T') ? args.expirationDate : args.expirationDate + 'T12:00:00')
+                            ? parseCalendarDate(args.expirationDate, await getTimezone())
                             : null,
                         frozen: args.frozen || false,
                         opened: args.opened || false
@@ -299,12 +290,11 @@ async function runToolHandler(
 
                 // Handle explicit date set
                 if (args.expirationDate) {
-                    formattedData.expirationDate = new Date(
-                        args.expirationDate.includes('T') ? args.expirationDate : args.expirationDate + 'T12:00:00'
-                    );
+                    const parsed = parseCalendarDate(args.expirationDate, await getTimezone());
+                    if (!parsed) return { error: "expirationDate must be YYYY-MM-DD." };
+                    formattedData.expirationDate = parsed;
                 }
 
-                const now = new Date();
                 const isFrozen = (args.frozen !== undefined && args.frozen !== null) ? args.frozen : currentItem.frozen;
 
                 // --- OPENED Logic ---
@@ -315,7 +305,7 @@ async function runToolHandler(
                             if (isFrozen) {
                                 formattedData.expirationExtensionAfterThaw = currentItem.product.openedLifespanDays;
                             } else {
-                                formattedData.expirationDate = addDays(now, currentItem.product.openedLifespanDays);
+                                formattedData.expirationDate = await calendarDateFromToday(currentItem.product.openedLifespanDays);
                             }
                         }
                     }
@@ -330,9 +320,9 @@ async function runToolHandler(
                         if (currentItem.product.freezerLifespanDays !== null) {
                             const currentExp = formattedData.expirationDate || currentItem.expirationDate;
                             if (currentExp) {
-                                formattedData.expirationExtensionAfterThaw = daysBetween(currentExp, now);
+                                formattedData.expirationExtensionAfterThaw = await daysFromToday(currentExp);
                             }
-                            formattedData.expirationDate = addDays(now, currentItem.product.freezerLifespanDays);
+                            formattedData.expirationDate = await calendarDateFromToday(currentItem.product.freezerLifespanDays);
                         }
                     }
                     // Thawing
@@ -342,7 +332,7 @@ async function runToolHandler(
                             : currentItem.expirationExtensionAfterThaw;
 
                         if (extDays !== null && extDays !== undefined) {
-                            formattedData.expirationDate = addDays(now, extDays);
+                            formattedData.expirationDate = await calendarDateFromToday(extDays);
                         }
                     }
                 }
@@ -644,18 +634,20 @@ async function runToolHandler(
 
                 const plans = await prisma.mealPlan.findMany({
                     where: { date: { gte: start, lte: end } },
-                    include: { recipe: { select: { name: true } } }
+                    include: { recipe: { select: { name: true } }, product: { select: { title: true } } }
                 });
                 return plans.map(p => ({
                     id: p.id,
                     date: p.date.toISOString().split('T')[0],
-                    recipeName: p.recipe.name,
+                    // A planned meal can be a product instead of a recipe.
+                    recipeName: p.recipe?.name ?? p.product?.title,
                     recipeId: p.recipeId
                 }));
             }
 
             case "addToMealPlan": {
-                const dateStr = args.date.includes('T') ? args.date : `${args.date}T12:00:00`;
+                const date = parseCalendarDate(args.date, await getTimezone());
+                if (!date) return { error: "date must be YYYY-MM-DD." };
 
                 if (!args.recipeId && !args.productId) {
                     return { error: "You must provide either a recipeId or a productId." };
@@ -663,7 +655,7 @@ async function runToolHandler(
 
                 const newPlan = await prisma.mealPlan.create({
                     data: {
-                        date: new Date(dateStr),
+                        date,
                         recipeId: args.recipeId,
                         productId: args.productId
                     }
@@ -677,9 +669,11 @@ async function runToolHandler(
             }
 
             case "moveMealPlan": {
+                const newDate = parseCalendarDate(args.newDate, await getTimezone());
+                if (!newDate) return { error: "newDate must be YYYY-MM-DD." };
                 await prisma.mealPlan.update({
                     where: { id: args.mealPlanId },
-                    data: { date: new Date(args.newDate) }
+                    data: { date: newDate }
                 });
                 return { message: "Moved meal plan. Please confirm to the user." };
             }
@@ -735,6 +729,17 @@ async function runToolHandler(
             case "printReceipt": {
                 const { io, userId } = context;
                 if (!io) return { error: "Socket.io service unavailable" };
+
+                if (args.recipeId) {
+                    const result = await printRecipeReceiptById(io, args.recipeId);
+                    return result.success
+                        ? { message: "Printed the full recipe: ingredients, steps and QR code. Please confirm to the user. Nothing else needs printing for this recipe." }
+                        : { error: result.message };
+                }
+                if (!args.title || !(args.text || args.items?.length)) {
+                    return { error: "Nothing to print. Pass recipeId for a saved recipe, or title with text or items." };
+                }
+
                 if (!userId) {
                     console.warn("[Gemini] printReceipt called but no user ID found in context.");
                     return { error: "User context not found. Cannot identify kiosk." };
@@ -795,7 +800,8 @@ async function runToolHandler(
                         title: args.title,
                         text: args.text || '',
                         items: args.items || [],
-                        footer: args.footer || 'Generated by Gemini'
+                        itemsHeading: '',
+                        footer: args.footer || 'Pantry'
                     }
                 });
 

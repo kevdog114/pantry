@@ -1,6 +1,7 @@
 
 import prisma from '../lib/prisma';
 import { getAIClient, normalizeToolDefinitions } from '../ai';
+import { missingDetails, ReceiptStep, stepText, verbatimStep } from '../lib/receiptSteps';
 
 const ai = getAIClient();
 
@@ -28,45 +29,58 @@ async function getRecipeModel(): Promise<string> {
     : "gemini-flash-latest";
 }
 
+/**
+ * Shorten a recipe's steps for the receipt printer. Returns JSON `{ steps }`
+ * with one entry per recipe step, or null if the model gave nothing usable.
+ *
+ * Any step that comes back missing an amount, temperature, time or condition is
+ * replaced by the original wording.
+ */
 export async function generateReceiptSteps(recipeTitle: string, ingredients: any[], steps: any[]): Promise<string | null> {
+    const instructions = steps.map(s => String(s.instruction || '').trim()).filter(Boolean);
+    if (instructions.length === 0) return null;
+
     try {
         const model = await getRecipeModel();
 
-        const ingredientList = ingredients.map(i => `${i.amount || ''} ${i.unit || ''} ${i.name}`).join('\n');
-        const stepList = steps.map(s => `${s.instruction}`).join('\n');
+        const ingredientList = ingredients
+            .map(i => [i.amount, i.unit, i.name, i.notes && `(${i.notes})`].filter(Boolean).join(' '))
+            .join('\n');
+        const stepList = instructions.map((text, i) => `${i + 1}. ${text}`).join('\n');
 
         const prompt = `
-You are a Culinary Data Architect optimizing recipes for low-width thermal receipt printers. 
-Your goal is to convert verbose, unstructured recipe text into a strict, minified JSON schema.
-The output MUST be valid JSON.
+You shorten recipe steps so they print well on a narrow kitchen receipt.
+The receipt is the only copy the cook will have, so nothing they need may be lost.
 
-Recipe Title: ${recipeTitle}
+Recipe: ${recipeTitle}
 
 Ingredients:
 ${ingredientList}
 
-Original Steps:
+Steps:
 ${stepList}
 
-Follow these compression rules:
-1. IMPERATIVE MOOD: Convert sentences like "You should gently fold in the cheese" to "FOLD in cheese".
-2. BOLD ACTIONS: Identify the primary action verb (Mix, Whisk, Sear, Bake) for each step.
-3. NO FLUFF: Remove all intro text, life stories, and decorative adjectives (e.g., change "luscious, ripe red strawberries" to "strawberries").
-4. STANDARDIZE UNITS: Use standard abbreviations (tbsp, tsp, oz, lb, min, hr, F, C).
-5. SPLIT NOTES: If a step contains scientific context or tips, separate it into a "note" field so it can be printed in a smaller font.
+Return exactly ${instructions.length} entries, one per numbered step, in the same order. Never merge, split or drop a step.
 
-Output format should be a JSON object with a "steps" key containing an array of objects.
-Each object should have:
-- "action": The primary bold action verb (e.g. "MIX", "BAKE").
-- "text": The rest of the instruction (concise).
-- "note": Optional note if applicable.
+Always keep:
+- Every amount, temperature, time, count and pan size, next to the thing it belongs to. Keep ranges and alternatives apart: "120-125F medium-rare or 135-138F medium" must not become "120-138F".
+- How to tell it is done: "until deep golden brown and jammy".
+- Conditions, timing and warnings: "if freezing", "optional", "for the last 2 min", "do not add the butter yet".
+- Technique that changes the result: covered or uncovered, fat-side up, softened, against the grain.
 
-Example Output JSON:
+Cut only filler words: articles, "you should", opinions, repetition. Write units as cup, tbsp, tsp, oz, lb, min, hr, F.
+
+Fields:
+- "step": the step number.
+- "action": one or two words, the main verb (e.g. "MIX", "BAKE").
+- "text": everything needed to do the step, without repeating the action.
+- "note": only for a tip or a reason. Leave it out if there is none. Never put a required time or temperature only here.
+
+Return only JSON, like this:
 {
   "steps": [
-    { "action": "PREHEAT", "text": "oven to 350F" },
-    { "action": "MIX", "text": "flour, sugar, salt in large bowl" },
-    { "action": "WHISK", "text": "eggs and milk", "note": "Ensure eggs are room temp" }
+    { "step": 1, "action": "PREHEAT", "text": "oven to 350F" },
+    { "step": 2, "action": "WHISK", "text": "2 eggs and 1/2 cup milk until smooth", "note": "Room-temp eggs mix better" }
   ]
 }
 `;
@@ -77,20 +91,30 @@ Example Output JSON:
           responseMimeType: "application/json",
         });
 
-        const text = result.text;
-
-        // Extract JSON from potential markdown code blocks
-        const jsonMatch = text.match(/```json\n([\s\S]*?)\n```/) || text.match(/```\n([\s\S]*?)\n```/);
-        let jsonString = jsonMatch ? jsonMatch[1] : text;
-
-        // Validate JSON
+        const json = result.text.slice(result.text.indexOf('{'), result.text.lastIndexOf('}') + 1);
+        let shortened: any[];
         try {
-            JSON.parse(jsonString);
-            return jsonString;
+            shortened = JSON.parse(json).steps;
         } catch (e) {
             console.warn("AI returned invalid JSON for receipt steps", e);
             return null;
         }
+        if (!Array.isArray(shortened)) return null;
+
+        const checked: ReceiptStep[] = instructions.map((source, i) => {
+            const candidate = shortened.find(s => Number(s?.step) === i + 1);
+            const missing = candidate ? missingDetails(source, stepText(candidate)) : ['the whole step'];
+            if (missing.length > 0) {
+                console.log(`[ReceiptSteps] "${recipeTitle}" step ${i + 1} lost ${missing.join(', ')}; printing the original wording.`);
+                return verbatimStep(source);
+            }
+            return {
+                action: String(candidate.action || ''),
+                text: String(candidate.text || ''),
+                ...(candidate.note ? { note: String(candidate.note) } : {})
+            };
+        });
+        return JSON.stringify({ steps: checked });
 
     } catch (error) {
         console.error("Error generating receipt steps:", error);

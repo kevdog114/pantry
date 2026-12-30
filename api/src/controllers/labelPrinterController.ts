@@ -2,6 +2,9 @@ import { NextFunction, Response, Request } from "express";
 import prisma from '../lib/prisma';
 import { Server } from 'socket.io';
 import { randomUUID } from 'crypto';
+import { dateInZone, getTimezone, storedDate, today } from '../lib/dates';
+import { isComplete, verbatimStep } from '../lib/receiptSteps';
+import { generateReceiptSteps, determineSafeCookingTemps } from '../services/RecipeAIService';
 
 // Helper to fetch all abbreviations
 const getAbbreviations = async () => {
@@ -11,30 +14,6 @@ const getAbbreviations = async () => {
     } catch (e) {
         console.warn('[LabelPrinter] Failed to fetch abbreviations', e);
         return [];
-    }
-};
-
-// Cache for timezone setting to avoid repeated DB lookups
-let cachedTimezone: string | null = null;
-let timezoneCacheTime: number = 0;
-
-const getTimezone = async (): Promise<string> => {
-    // Use cached value if less than 60 seconds old
-    const now = Date.now();
-    if (cachedTimezone && (now - timezoneCacheTime) < 60000) {
-        return cachedTimezone;
-    }
-
-    try {
-        const setting = await prisma.systemSetting.findUnique({
-            where: { key: 'system_timezone' }
-        });
-        cachedTimezone = setting?.value || 'UTC';
-        timezoneCacheTime = now;
-        return cachedTimezone;
-    } catch (e) {
-        console.warn('[LabelPrinter] Failed to fetch timezone setting, falling back to UTC', e);
-        return 'UTC';
     }
 };
 
@@ -166,7 +145,7 @@ export const printQuickLabel = async (req: Request, res: Response, next: NextFun
             type: 'QUICK_LABEL',
             data: {
                 type: type || "Label",
-                date: date || new Date().toISOString().split('T')[0],
+                date: date || await today(),
                 size: size || 'continuous',
                 copies: copies || 1
             }
@@ -236,11 +215,12 @@ export const printStockLabelById = async (
     if (!targetSocket) return { success: false, message: "No online label printers found.", status: 503 };
 
     const abbreviations = await getAbbreviations();
+    const tz = await getTimezone();
     const payload = {
         type: 'STOCK_LABEL',
         data: {
             title: stockItem.product.title,
-            expirationDate: stockItem.expirationDate ? stockItem.expirationDate.toISOString().split('T')[0] : 'N/A',
+            expirationDate: stockItem.expirationDate ? storedDate(stockItem.expirationDate) : 'N/A',
             quantity: stockItem.quantity,
             stockId: stockItem.id,
             qrData: `S2-${stockItem.id}`,
@@ -248,9 +228,9 @@ export const printStockLabelById = async (
             copies: opts.copies || 1,
             frozen: stockItem.frozen,
             opened: stockItem.opened,
-            openedDate: stockItem.openedDate ? stockItem.openedDate.toISOString().split('T')[0] : null,
-            frozenDate: stockItem.frozenDate ? stockItem.frozenDate.toISOString().split('T')[0] : null,
-            createdDate: stockItem.createdAt ? stockItem.createdAt.toISOString().split('T')[0] : null,
+            openedDate: stockItem.openedDate ? dateInZone(stockItem.openedDate, tz) : null,
+            frozenDate: stockItem.frozenDate ? dateInZone(stockItem.frozenDate, tz) : null,
+            createdDate: stockItem.createdAt ? dateInZone(stockItem.createdAt, tz) : null,
             abbreviations
         }
     };
@@ -291,7 +271,7 @@ export const printModifierLabel = async (req: Request, res: Response, next: Next
             type: 'MODIFIER_LABEL',
             data: {
                 action: action || "Modified",
-                date: date || new Date().toISOString().split('T')[0],
+                date: date || await today(),
                 expiration: expiration || "N/A",
                 copies: copies || 1,
                 size: size || 'continuous'
@@ -335,7 +315,7 @@ export const printRecipeLabelById = async (
         type: 'RECIPE_LABEL',
         data: {
             title: recipe.name,
-            preparedDate: new Date().toISOString().split('T')[0],
+            preparedDate: await today(),
             qrData: `R-${recipe.id}`,
             size: opts.size || await detectLabelSize(),
             copies: opts.copies || 1,
@@ -411,8 +391,6 @@ export const printAssetLabel = async (req: Request, res: Response, next: NextFun
     }
 }
 
-import { generateReceiptSteps, determineSafeCookingTemps } from '../services/RecipeAIService';
-
 export const printShoppingList = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     try {
         const io = req.app.get('io');
@@ -438,31 +416,24 @@ export const printShoppingList = async (req: Request, res: Response, next: NextF
             return;
         }
 
-        const uncheckedItems = list.items.filter(i => !i.checked);
-        const checkedItems = list.items.filter(i => i.checked);
+        const toBuy = list.items.filter(i => !i.checked);
+        if (toBuy.length === 0) {
+            res.status(404).json({ message: "Everything on the shopping list is checked off." });
+            return;
+        }
 
-        const tz = await getTimezone();
+        // Sent as a RECEIPT: the kiosk never had a handler for a separate
+        // shopping list type, so those jobs timed out without printing.
         const payload = {
-            type: 'SHOPPING_LIST',
+            type: 'RECEIPT',
             data: {
                 title: 'Shopping List',
-                date: new Date().toLocaleString("en-US", {
-                    timeZone: tz,
-                    dateStyle: 'medium',
-                    timeStyle: 'short'
-                }),
-                items: uncheckedItems.map(i => ({
-                    name: i.name || i.product?.title || 'Unknown',
-                    quantity: i.quantity || 1,
-                    checked: false
-                })),
-                checkedItems: checkedItems.map(i => ({
-                    name: i.name || i.product?.title || 'Unknown',
-                    quantity: i.quantity || 1,
-                    checked: true
-                })),
-                totalItems: list.items.length,
-                remainingItems: uncheckedItems.length
+                date: await receiptTimestamp(),
+                itemsHeading: `${toBuy.length} TO BUY:`,
+                items: toBuy.map(i => ({
+                    name: `[ ] ${i.name || i.product?.title || 'Unknown'}`,
+                    quantity: [i.quantity || 1, i.unit].filter(Boolean).join(' ')
+                }))
             }
         };
 
@@ -487,163 +458,99 @@ export const printShoppingList = async (req: Request, res: Response, next: NextF
     }
 };
 
+/** Print a saved recipe: ingredients, steps, safe temperatures and a QR code. */
+export const printRecipeReceiptById = async (io: any, recipeId: number): Promise<LabelPrintResult> => {
+    const recipe = await prisma.recipe.findUnique({
+        where: { id: recipeId },
+        include: {
+            steps: { orderBy: { stepNumber: 'asc' } },
+            ingredients: { orderBy: { id: 'asc' } },
+            safeTemps: true
+        }
+    });
+    if (!recipe) return { success: false, message: "Recipe not found", status: 404 };
+
+    const targetSocket = await findTargetSocket(io, 'RECEIPT_PRINTER');
+    if (!targetSocket) return { success: false, message: "No online receipt printers found.", status: 503 };
+
+    const payload = {
+        type: 'RECEIPT',
+        data: {
+            title: recipe.name,
+            date: await receiptTimestamp(),
+            yield: recipe.yield,
+            items: recipe.ingredients.map(ing => ({
+                name: ing.notes ? `${ing.name} (${ing.notes})` : ing.name,
+                quantity: [ing.amount, ing.unit].filter(v => v !== null && v !== undefined && v !== '').join(' ')
+            })),
+            steps: await getReceiptSteps(recipe),
+            safeTemps: await getSafeTemps(recipe),
+            qrData: `R-${recipe.id}`
+        }
+    };
+
+    const result = await sendQueuedPrint(targetSocket, payload);
+    return result.success
+        ? { success: true, message: "Receipt sent to printer.", status: 200 }
+        : { success: false, message: "Print failed: " + result.message, status: 500 };
+};
+
+/** Date and time for the top of a receipt, in the household's timezone. */
+const receiptTimestamp = async () => new Date().toLocaleString("en-US", {
+    timeZone: await getTimezone(),
+    dateStyle: 'medium',
+    timeStyle: 'short'
+});
+
+/**
+ * The saved shortened steps if they still carry every detail, otherwise fresh
+ * ones. Steps saved before the check existed are replaced the first time the
+ * recipe is printed. If the model is unavailable the original wording prints.
+ */
+const getReceiptSteps = async (recipe: any): Promise<any[]> => {
+    const instructions: string[] = recipe.steps.map((s: any) => s.instruction).filter((t: string) => t?.trim());
+    if (instructions.length === 0) return [];
+
+    try {
+        const saved = JSON.parse(recipe.receiptSteps || '{}').steps;
+        if (isComplete(instructions, saved)) return saved;
+    } catch {
+        console.warn(`[LabelPrinter] Recipe ${recipe.id} has unreadable receipt steps, rebuilding them.`);
+    }
+
+    const generated = await generateReceiptSteps(recipe.name, recipe.ingredients, recipe.steps);
+    if (!generated) return instructions.map(verbatimStep);
+
+    await prisma.recipe.update({ where: { id: recipe.id }, data: { receiptSteps: generated } });
+    return JSON.parse(generated).steps;
+};
+
+/** Safe cooking temperatures, looked up once per recipe and then kept. */
+const getSafeTemps = async (recipe: any): Promise<{ item: string, temperature: string }[]> => {
+    let safeTemps: { item: string, temperature: string }[] = recipe.safeTemps;
+
+    if (safeTemps.length === 0 && !recipe.noSafeTemps && recipe.ingredients.length > 0) {
+        try {
+            safeTemps = await determineSafeCookingTemps(recipe.ingredients);
+            await prisma.recipe.update({
+                where: { id: recipe.id },
+                data: safeTemps.length > 0
+                    ? { safeTemps: { create: safeTemps.map(({ item, temperature }) => ({ item, temperature })) } }
+                    // Nothing here needs a safe temperature, so don't ask again.
+                    : { noSafeTemps: true }
+            });
+        } catch (e) {
+            console.warn(`[LabelPrinter] Failed to look up safe temps for recipe ${recipe.id}:`, e);
+        }
+    }
+
+    return safeTemps.map(({ item, temperature }) => ({ item, temperature }));
+};
+
 export const printReceipt = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     try {
-        const recipeId = parseInt(req.params.id);
-
-        const recipe = await prisma.recipe.findUnique({
-            where: { id: recipeId },
-            include: { steps: { orderBy: { stepNumber: 'asc' } }, ingredients: true, safeTemps: true }
-        });
-
-        if (!recipe) {
-            res.status(404).json({ message: "Recipe not found" });
-            return;
-        }
-
-        const io = req.app.get('io');
-        // Find receipt printer
-        const targetSocket = await findTargetSocket(io, 'RECEIPT_PRINTER');
-
-        if (!targetSocket) {
-            res.status(503).json({ message: "No online receipt printers found." });
-            return;
-        }
-
-        let receiptData: any = { steps: [] };
-
-        // Load existing
-        if (recipe.receiptSteps) {
-            try {
-                receiptData = JSON.parse(recipe.receiptSteps);
-            } catch (e) {
-                console.warn("Invalid JSOn in receiptSteps, using defaults");
-            }
-        }
-
-        // If no receipt steps found, generate them
-        if ((!receiptData.steps || receiptData.steps.length === 0) && recipe.steps && recipe.steps.length > 0) {
-            console.log(`[LabelPrinter] Generating receipt steps for recipe ${recipe.id}...`);
-            try {
-                const generatedJson = await generateReceiptSteps(recipe.name, recipe.ingredients, recipe.steps);
-
-                if (generatedJson) {
-                    // Update DB
-                    await prisma.recipe.update({
-                        where: { id: recipe.id },
-                        data: { receiptSteps: generatedJson }
-                    });
-
-                    // Parse for current print job
-                    try {
-                        const parsed = JSON.parse(generatedJson);
-                        if (parsed.steps) receiptData.steps = parsed.steps;
-                    } catch (e) { }
-                } else {
-                    // Fallback simple map
-                    receiptData.steps = recipe.steps.map(s => ({ action: "STEP", text: s.instruction }));
-                }
-
-            } catch (err) {
-                console.warn("Failed to generate receipt steps", err);
-                // Fallback
-                receiptData.steps = recipe.steps.map(s => ({ action: "STEP", text: s.instruction }));
-            }
-        }
-
-        // Ensure title is present
-        receiptData.title = recipe.name;
-        // Include minimal other metadata if useful?
-        receiptData.yield = recipe.yield;
-        receiptData.qrData = `R-${recipe.id}`;
-
-        // Add Date
-        const receiptTz = await getTimezone();
-        receiptData.date = new Date().toLocaleString("en-US", {
-            timeZone: receiptTz,
-            dateStyle: 'medium',
-            timeStyle: 'short'
-        });
-
-        // Add ingredients to receipt data
-        if (recipe.ingredients && recipe.ingredients.length > 0) {
-            receiptData.items = recipe.ingredients.map((ing: any) => {
-                let qty = "";
-                if (ing.amount !== null && ing.amount !== undefined) {
-                    qty += ing.amount;
-                }
-                if (ing.unit) {
-                    qty += " " + ing.unit;
-                }
-                return {
-                    name: ing.name,
-                    quantity: qty.trim()
-                };
-            });
-        }
-
-        // Add Safe Temps — lazy load from Gemini if missing
-        let safeTemps = recipe.safeTemps || [];
-
-        if (safeTemps.length === 0 && !recipe.noSafeTemps && recipe.ingredients && recipe.ingredients.length > 0) {
-            console.log(`[LabelPrinter] No safe temps cached for recipe ${recipe.id}, querying Gemini...`);
-            try {
-                const generatedTemps = await determineSafeCookingTemps(recipe.ingredients);
-
-                if (generatedTemps && generatedTemps.length > 0) {
-                    // Store in DB for future prints
-                    await prisma.recipe.update({
-                        where: { id: recipe.id },
-                        data: {
-                            safeTemps: {
-                                create: generatedTemps.map(st => ({
-                                    item: st.item,
-                                    temperature: st.temperature
-                                }))
-                            }
-                        }
-                    });
-                    safeTemps = generatedTemps as any;
-                } else {
-                    // No key ingredients — set flag so we don't keep asking
-                    console.log(`[LabelPrinter] No safe temp ingredients for recipe ${recipe.id}, setting noSafeTemps flag.`);
-                    await prisma.recipe.update({
-                        where: { id: recipe.id },
-                        data: { noSafeTemps: true }
-                    });
-                }
-            } catch (tempErr) {
-                console.warn(`[LabelPrinter] Failed to generate safe temps for recipe ${recipe.id}:`, tempErr);
-            }
-        }
-
-        if (safeTemps.length > 0) {
-            receiptData.safeTemps = safeTemps.map((st: any) => ({
-                item: st.item,
-                temperature: st.temperature
-            }));
-        }
-
-        const payload = {
-            type: 'RECEIPT',
-            data: receiptData
-        };
-
-        const resultPromise = new Promise<{ success: boolean, message: string }>((resolve) => {
-            enqueuePrint(async () => {
-                const result = await sendPrintCommandAndWait(targetSocket, payload);
-                resolve(result);
-            });
-        });
-
-        const result = await resultPromise;
-
-        if (result.success) {
-            res.json({ success: true, message: "Receipt sent to printer." });
-        } else {
-            res.status(500).json({ success: false, message: "Print failed: " + result.message });
-        }
-
+        const result = await printRecipeReceiptById(req.app.get('io'), parseInt(req.params.id));
+        res.status(result.status).json({ success: result.success, message: result.message });
     } catch (e) {
         console.error('Error printing receipt', e);
         res.status(500).json({ message: "Failed to print receipt" });
