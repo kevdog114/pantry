@@ -259,6 +259,23 @@ autoplay policy. A TTS failure is logged and swallowed rather than surfaced —
 the answer is already on screen, so a silent reply is a degradation, not an
 error.
 
+### Voice satellites (Home Assistant)
+
+An ESPHome voice board can be the same assistant as the kiosk's Ask button.
+Home Assistant runs the wake word, Whisper and Kokoro, and uses pantry as the
+conversation agent:
+
+* URL `http://<pantry-host>:4300/v1`, API key = a pantry personal access token.
+* Model **`pantry-voice`**. Any other model name gets the plain tool-calling
+  endpoint, which does not share the kiosk's prompt or chat history.
+* The agent's prompt is passed to the assistant as context, so use it to say
+  which room the speaker is in. Leave the agent's own functions empty.
+
+Turns appear in Smart Chat history. Home Assistant's conversation id maps to one
+pantry chat, so follow-up questions keep their context. Errors come back as a
+spoken sentence with HTTP 200 on purpose: OpenAI clients retry failures by
+themselves, and a retried turn could print or play something twice.
+
 ### 4. Verify you got the same performance
 
 ```bash

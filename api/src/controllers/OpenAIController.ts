@@ -5,6 +5,7 @@ import { getAIClient, normalizeToolDefinitions } from "../ai";
 import * as crypto from "crypto";
 import prisma from '../lib/prisma';
 import { describeToday } from '../lib/dates';
+import { VOICE_MODEL_ID, voiceCompletion } from './VoiceAgentController';
 
 const ai = getAIClient();
 
@@ -77,10 +78,17 @@ function getTools() {
 export const getModels = async (req: Request, res: Response) => {
     const provider = (process.env.AI_PROVIDER || "gemini").toLowerCase().trim();
 
+    const voiceModel = {
+        id: VOICE_MODEL_ID,
+        object: "model",
+        created: Math.floor(Date.now() / 1000),
+        owned_by: "pantry"
+    };
+
     // Return standard OpenAI model format
     res.json({
         object: "list",
-        data: provider === "openai"
+        data: (provider === "openai"
             ? [
                 {
                     id: process.env.AI_DEFAULT_MODEL || "google/gemma-4-26b-a4b",
@@ -102,11 +110,13 @@ export const getModels = async (req: Request, res: Response) => {
                     created: Math.floor(Date.now() / 1000),
                     owned_by: "google"
                 }
-              ]
+              ]).concat(voiceModel)
     });
 };
 
 export const chatCompletions = async (req: Request, res: Response) => {
+    if (req.body?.model === VOICE_MODEL_ID) return voiceCompletion(req, res);
+
     try {
         const { model: modelId, messages, stream, temperature, top_p, max_tokens } = req.body;
         const user = req.user as any;

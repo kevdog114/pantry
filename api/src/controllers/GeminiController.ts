@@ -1806,19 +1806,46 @@ export const postStream = async (req: Request, res: Response) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
+  try {
+    await runChatTurn({
+      ...req.body,
+      userId: (req as any).userId || (req.user as any)?.id,
+      io: req.app.get("io"),
+    }, sendEvent);
+  } finally {
+    stopHeartbeat();
+    if (!res.writableEnded) res.end();
+  }
+};
+
+export interface ChatTurnInput {
+  prompt: string;
+  sessionId?: number | string;
+  additionalContext?: string;
+  entityType?: string;
+  entityId?: number | string;
+  /** 'spoken' when the reply will be read aloud. */
+  responseMode?: 'text' | 'spoken';
+  userId?: number;
+  io?: any;
+}
+
+/**
+ * Run one chat turn, reporting progress through `sendEvent`.
+ *
+ * Separate from the HTTP handler so the kiosk's Ask button (over SSE) and the
+ * voice satellites (over /v1/chat/completions) are the same assistant rather
+ * than two that drift apart. Never throws: failures arrive as an 'error' event.
+ */
+export async function runChatTurn(
+  input: ChatTurnInput,
+  sendEvent: (event: string, data: any) => void
+): Promise<void> {
   // Released in the finally block, including when the client disconnects.
   let lockedSessionId: number | null = null;
 
   try {
-    let { prompt, sessionId, additionalContext, entityType, entityId, responseMode } = req.body as {
-      prompt: string;
-      sessionId?: number | string;
-      additionalContext?: string;
-      entityType?: string;
-      entityId?: number | string;
-      /** 'spoken' when the kiosk will read the reply aloud. */
-      responseMode?: 'text' | 'spoken';
-    };
+    let { prompt, sessionId, additionalContext, entityType, entityId, responseMode } = input;
     const spoken = responseMode === 'spoken';
 
     if (sessionId) sessionId = parseInt(sessionId as string, 10);
@@ -1829,7 +1856,6 @@ export const postStream = async (req: Request, res: Response) => {
       sendEvent('session', { sessionId: intentResult.sessionId });
       sendEvent('chunk', { text: intentResult.responseText });
       sendEvent('done', { data: intentResult.responseData });
-      res.end();
       return;
     }
 
@@ -1848,7 +1874,6 @@ export const postStream = async (req: Request, res: Response) => {
     // list, timers, audio), so overlapping turns must not be allowed.
     if (activeStreamTurns.has(sessionId)) {
       sendEvent('error', { message: 'Still working on your previous message — one moment.' });
-      res.end();
       return;
     }
     activeStreamTurns.add(sessionId);
@@ -1911,8 +1936,8 @@ export const postStream = async (req: Request, res: Response) => {
 
     // --- TOOL CONTEXT ---
     const streamToolContext: ToolContext = {
-      userId: (req as any).userId || (req.user as any)?.id,
-      io: req.app.get("io"),
+      userId: input.userId,
+      io: input.io,
       sessionId: sessionId as number,
       turnCalls: new Map()
     };
@@ -2145,7 +2170,6 @@ export const postStream = async (req: Request, res: Response) => {
     } catch (streamError: any) {
       console.error("Streaming error:", streamError);
       sendEvent('error', { message: streamError.message || 'Streaming failed' });
-      res.end();
       return;
     }
 
@@ -2173,23 +2197,19 @@ export const postStream = async (req: Request, res: Response) => {
       data,
       meta: { usingCache, modelName: finalModelName, usageMetadata: undefined }
     });
-    res.end();
 
     // --- ASYNC POST-PROCESSING ---
-    const io = req.app.get("io");
     saveResponseToDb(sessionId as number, data, finalModelName, lastThoughtSignature || undefined)
-      .then(() => generateSessionTitle(sessionId as number, prompt, data, io))
+      .then(() => generateSessionTitle(sessionId as number, prompt, data, input.io))
       .catch(err => console.error("Post-processing error:", err));
 
   } catch (error) {
     console.error("Stream error:", error);
     sendEvent('error', { message: (error as Error).message });
-    res.end();
   } finally {
-    stopHeartbeat();
     if (lockedSessionId !== null) activeStreamTurns.delete(lockedSessionId);
   }
-};
+}
 
 export const postImage = async (req: Request, res: Response) => {
   // Legacy endpoint — kept for backwards compatibility but redirects to analyzeProductImage
