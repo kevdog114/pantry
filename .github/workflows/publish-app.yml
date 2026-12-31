@@ -2,12 +2,17 @@ name: Publish App Docker Images
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'api/**'
-      - 'ui/**'
+  # Called by release.yml, which decides when a new image is needed.
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released. Empty builds the commit as it is.
+        type: string
+        default: ''
+      last_tag:
+        description: The previous release's tag, to tell if the scale firmware changed.
+        type: string
+        default: ''
 
 jobs:
   build_and_publish:
@@ -16,6 +21,21 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        if: inputs.version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Set the version being released
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+          LAST_TAG: ${{ inputs.last_tag }}
+        run: node scripts/set-version.js "$VERSION" "$LAST_TAG"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

@@ -1,3 +1,7 @@
+# Images are published before the release commit, for two reasons:
+#   - They carry the new version number, instead of showing the previous one.
+#   - Portainer redeploys on every commit to main and pulls :latest, so the new
+#     images have to be there by the time the release commit lands.
 name: Release
 
 on:
@@ -5,14 +9,96 @@ on:
     branches:
       - main
 
+# One at a time. A newer push replaces a waiting one and covers its commits,
+# because everything here is compared with the last release, not the last push.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
   contents: write
   issues: write
   pull-requests: write
 
 jobs:
+  plan:
+    name: Work out the next version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}   # Empty when there is nothing to release
+      last_tag: ${{ steps.changes.outputs.last_tag }}
+      app: ${{ steps.changes.outputs.app }}
+      kiosk: ${{ steps.changes.outputs.kiosk }}
+      bootstrapper: ${{ steps.changes.outputs.bootstrapper }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Install dependencies
+        run: npm install --no-save semantic-release @semantic-release/git @semantic-release/exec @semantic-release/release-notes-generator
+
+      - name: Find what changed since the last release
+        id: changes
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*')
+          echo "last_tag=$LAST_TAG" >> "$GITHUB_OUTPUT"
+          changed() {
+            name=$1; shift
+            if git diff --quiet "$LAST_TAG" HEAD -- "$@"; then result=false; else result=true; fi
+            echo "$name changed since $LAST_TAG: $result"
+            echo "$name=$result" >> "$GITHUB_OUTPUT"
+          }
+          changed app api ui
+          changed kiosk rpi-kiosk
+          changed bootstrapper rpi-kiosk/bootstrapper
+
+      - name: Work out the next version
+        id: next
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: npx semantic-release --dry-run
+
+  # The app shows the version, so it is rebuilt for every release.
+  app:
+    needs: plan
+    if: needs.plan.outputs.version != '' || needs.plan.outputs.app == 'true'
+    uses: ./.github/workflows/publish-app.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      last_tag: ${{ needs.plan.outputs.last_tag }}
+    secrets: inherit
+
+  # Over 1 GB for the Pi to download, so only when something in it changed.
+  kiosk:
+    needs: plan
+    if: needs.plan.outputs.kiosk == 'true'
+    uses: ./.github/workflows/publish-kiosk.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      last_tag: ${{ needs.plan.outputs.last_tag }}
+    secrets: inherit
+
+  bootstrapper:
+    needs: plan
+    if: needs.plan.outputs.bootstrapper == 'true'
+    uses: ./.github/workflows/publish-bootstrapper.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    secrets: inherit
+
   release:
     name: Semantic Release
+    needs: [plan, app, kiosk, bootstrapper]
+    # Images that didn't need building are skipped; one that failed stops the release.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.version != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

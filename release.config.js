@@ -19,7 +19,9 @@ module.exports = {
         [
             "@semantic-release/exec",
             {
-                "prepareCmd": "npm version ${nextRelease.version} --prefix api --no-git-tag-version --allow-same-version && npm version ${nextRelease.version} --prefix ui/pantry-ui --no-git-tag-version --allow-same-version && npm version ${nextRelease.version} --prefix rpi-kiosk/bridge --no-git-tag-version --allow-same-version && node rpi-kiosk/scripts/bump-scale-version.js ${lastRelease.gitTag} && sed -i \"s/appVersion: '.*'/appVersion: '${nextRelease.version}'/g\" ui/pantry-ui/src/environments/environment.ts && sed -i \"s/appVersion: '.*'/appVersion: '${nextRelease.version}'/g\" ui/pantry-ui/src/environments/environment.development.ts && sed -i \"s/appVersion: '.*'/appVersion: '${nextRelease.version}'/g\" ui/pantry-ui/src/environments/environment.production.ts"
+                // Tells release.yml what to build, before anything is published.
+                "verifyReleaseCmd": "if [ -n \"$GITHUB_OUTPUT\" ]; then echo \"version=${nextRelease.version}\" >> \"$GITHUB_OUTPUT\"; fi",
+                "prepareCmd": "node scripts/set-version.js ${nextRelease.version} ${lastRelease.gitTag}"
             }
         ],
         [

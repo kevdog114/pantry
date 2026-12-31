@@ -2,11 +2,17 @@ name: Publish Kiosk Docker Image
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'rpi-kiosk/**'
+  # Called by release.yml, which decides when a new image is needed.
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released. Empty builds the commit as it is.
+        type: string
+        default: ''
+      last_tag:
+        description: The previous release's tag, to tell if the scale firmware changed.
+        type: string
+        default: ''
 
 jobs:
   build_and_publish:
@@ -18,15 +24,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Get version from latest semver tag
+      - name: Get the version being released, or the latest one
         id: version
+        env:
+          RELEASING: ${{ inputs.version }}
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")
+          VERSION=${RELEASING:-$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")}
           VERSION=${VERSION#v}
           BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "build_date=$BUILD_DATE" >> $GITHUB_OUTPUT
           echo "Resolved version: $VERSION, build date: $BUILD_DATE"
+
+      - name: Setup Node.js
+        if: inputs.version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Set the version being released
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+          LAST_TAG: ${{ inputs.last_tag }}
+        run: node scripts/set-version.js "$VERSION" "$LAST_TAG"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
