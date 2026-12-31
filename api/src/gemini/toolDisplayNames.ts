@@ -55,6 +55,12 @@ export const toolDisplayNames: Record<string, string> = {
     updateAbbreviation: "Updating abbreviation...",
     deleteAbbreviation: "Deleting abbreviation...",
 
+    // Kitchen Tools
+    showRecipeOnKiosk: "Opening the recipe...",
+    getScaleWeight: "Reading the scale...",
+    zeroScale: "Zeroing the scale...",
+    convertMeasurement: "Converting...",
+
     // Chat Context Tools
     getFullChatHistory: "Retrieving conversation history...",
     getChatRecipe: "Looking up recipe from this chat..."

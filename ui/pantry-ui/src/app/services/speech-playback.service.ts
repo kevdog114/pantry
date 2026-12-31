@@ -30,6 +30,7 @@ export class SpeechPlaybackService {
     constructor(private env: EnvironmentService) { }
 
     get enabled(): boolean { return this._enabled.value; }
+    get speaking(): boolean { return this._speaking.value; }
 
     setEnabled(on: boolean): void {
         if (!on) this.stop();

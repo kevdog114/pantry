@@ -27,6 +27,7 @@ export {
     abbreviationToolDefinitions,
     otherToolDefinitions,
     chatContextToolDefinitions,
+    kitchenToolDefinitions,
     getAllToolDefinitions,
     getStreamingToolDefinitions
 } from './toolDefinitions';

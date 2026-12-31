@@ -13,7 +13,7 @@
                      720px screen to say "ASK" twice. Absolutely positioned so the
                      centred title stays exactly where it was. -->
                 <button *ngIf="viewState === 'VOICE'" class="k-icon-btn status-back"
-                    (click)="closeVoice()" aria-label="Back to the kiosk menu">
+                    (click)="closeVoice()" aria-label="Back">
                     <mat-icon>arrow_back</mat-icon>
                 </button>
 
@@ -923,6 +923,8 @@
                     <div class="d-flex align-items-center justify-content-between">
                         <button class="k-icon-btn" (click)="closeCook()"><mat-icon>arrow_back</mat-icon></button>
                         <h2 class="fs-2xl fw-bold truncate ml-4" *ngIf="selectedRecipe">{{ selectedRecipe.title }}</h2>
+                        <button class="k-icon-btn" *ngIf="selectedRecipe" (click)="openVoice()"
+                            aria-label="Ask about this recipe"><mat-icon>mic</mat-icon></button>
                     </div>
 
                     <!-- Selection Mode -->

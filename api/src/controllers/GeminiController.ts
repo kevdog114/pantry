@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import { Request, Response } from "express";
 import prisma from '../lib/prisma';
 import { describeToday } from '../lib/dates';
+import { describeScreen } from '../services/KioskLink';
 import { UploadedFile } from "express-fileupload";
 import * as fs from "fs";
 import * as path from "path";
@@ -719,6 +720,8 @@ const SPOKEN_RESPONSE_RULES = `
       "2 tbsp"; "a quarter cup", not "1/4 c".
     - Say dates the way a person would: "Thursday", not "9/26".
     - Join list items with "and" rather than trailing commas.
+    - After starting music, name the song and artist the tool says is playing. If
+      that is not what was asked for, say so.
     - Do not narrate what you are about to do, and never read out IDs or URLs.
     'recipe' items may still be returned for the screen, but the 'chat' text is
     what gets spoken, so it must stand on its own.`;
@@ -1826,6 +1829,8 @@ export interface ChatTurnInput {
   entityId?: number | string;
   /** 'spoken' when the reply will be read aloud. */
   responseMode?: 'text' | 'spoken';
+  /** Asked in the kitchen, so the recipe on the kiosk's screen is relevant. */
+  inKitchen?: boolean;
   userId?: number;
   io?: any;
 }
@@ -1847,6 +1852,10 @@ export async function runChatTurn(
   try {
     let { prompt, sessionId, additionalContext, entityType, entityId, responseMode } = input;
     const spoken = responseMode === 'spoken';
+
+    if (input.inKitchen) {
+      additionalContext = [additionalContext, await describeScreen(input.userId)].filter(Boolean).join('\n');
+    }
 
     if (sessionId) sessionId = parseInt(sessionId as string, 10);
 

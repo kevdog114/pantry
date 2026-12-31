@@ -555,6 +555,47 @@ export const chatContextToolDefinitions = [
 ];
 
 /**
+ * Kitchen tools - the kiosk's screen and scale, and measuring
+ */
+export const kitchenToolDefinitions = [
+    {
+        name: "showRecipeOnKiosk",
+        description: "Open a saved recipe on the kitchen screen, for requests like 'open/show/pull up the lasagna recipe'. Find the ID with searchRecipes first. If several recipes fit equally well, ask which one instead of guessing.",
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                recipeId: { type: SchemaType.INTEGER, description: "ID of the recipe to open" }
+            },
+            required: ["recipeId"]
+        }
+    },
+    {
+        name: "getScaleWeight",
+        description: "Read what the kitchen scale shows right now, in grams and ounces. Only for questions about the scale, or whether what is being weighed is enough; it does not know how much a recipe needs. Read it again each time, as an earlier reading is out of date.",
+        parameters: { type: SchemaType.OBJECT, properties: {} }
+    },
+    {
+        name: "zeroScale",
+        description: "Zero (tare) the kitchen scale. Only when the user asks.",
+        parameters: { type: SchemaType.OBJECT, properties: {} }
+    },
+    {
+        name: "convertMeasurement",
+        description: "Convert a cooking amount between units, including volume to weight for an ingredient (cups of flour to grams). Always use this instead of working it out yourself.",
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                amount: { type: SchemaType.NUMBER, description: "Amount as a decimal: 1.5 for one and a half" },
+                fromUnit: { type: SchemaType.STRING, description: "tsp, tbsp, fl oz, cup, pint, quart, ml, l, g, kg, oz, lb, or stick (of butter)" },
+                toUnit: { type: SchemaType.STRING, description: "Unit to convert to, same choices" },
+                ingredient: { type: SchemaType.STRING, description: "The ingredient, e.g. 'brown sugar'. Needed between volume and weight." }
+            },
+            required: ["amount", "fromUnit", "toUnit"]
+        }
+    }
+];
+
+/**
  * Get all tool definitions combined for full functionality
  */
 export function getAllToolDefinitions() {
@@ -570,6 +611,7 @@ export function getAllToolDefinitions() {
                 ...abbreviationToolDefinitions,
                 ...otherToolDefinitions,
                 ...chatContextToolDefinitions,
+                ...kitchenToolDefinitions,
                 // Discovered at runtime from the home-audio MCP bridge. Empty
                 // when the bridge is unreachable, so chat degrades to pantry
                 // capabilities rather than failing.

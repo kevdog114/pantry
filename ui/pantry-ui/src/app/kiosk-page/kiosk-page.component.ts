@@ -20,7 +20,7 @@ import { HardwareBarcodeScannerService } from '../hardware-barcode-scanner.servi
 import { ProductListService } from '../components/product-list/product-list.service';
 import { TagsService } from '../tags.service';
 import { Product, ProductTags, StockItem } from '../types/product';
-import { firstValueFrom, Subscription } from 'rxjs';
+import { firstValueFrom, interval, Subscription } from 'rxjs';
 import { MarkdownModule } from 'ngx-markdown';
 
 type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'PRINT_LABELS' | 'QUICK_LABEL' | 'SCALE' | 'COOK' | 'TIMERS' | 'TIMER_KEYPAD' | 'HARDWARE' | 'LABELS' | 'LABELS_CUSTOM_DATE' | 'LABELS_COPIES_KEYPAD' | 'VOICE';
@@ -31,6 +31,7 @@ import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
 import { SettingsService } from '../settings/settings.service';
 import { HardwareService } from '../services/hardware.service';
+import { SpeechPlaybackService } from '../services/speech-playback.service';
 import { toDateString } from '../services/calendar-date';
 
 @Component({
@@ -59,6 +60,7 @@ import { toDateString } from '../services/calendar-date';
 export class KioskPageComponent implements OnInit, OnDestroy {
     /** Drives the embedded assistant to start capturing when VOICE opens. */
     voiceAutoListen: boolean = false;
+    private voiceAnsweredAt = 0;
 
     // Status Section
     status: string = 'Ready';
@@ -190,7 +192,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         private ngZone: NgZone,
         private sipService: SipService,
         private settingsService: SettingsService,
-        private hardwareService: HardwareService
+        private hardwareService: HardwareService,
+        private speechPlayback: SpeechPlaybackService
     ) { }
 
     ngOnInit(): void {
@@ -204,8 +207,14 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             }
         });
 
-        this.socketService.connected$.subscribe(connected => {
+        // The assistant opening a recipe on this screen
+        this.socketService.on('open_recipe', (data, reply) => {
+            this.ngZone.run(() => reply?.(this.openRecipeForAssistant(data?.recipeId)));
+        });
+
+        this.connectedSub = this.socketService.connected$.subscribe(connected => {
             this.isOnline = connected;
+            this.reportedRecipeId = undefined; // The server forgets it on disconnect
             if (connected) {
                 const kIdStr = localStorage.getItem('kiosk_id');
                 if (kIdStr) {
@@ -294,6 +303,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             this.fetchTimers();
         }, 10000);
 
+        this.screenTimer = setInterval(() => this.reportScreen(), 500);
+
         setInterval(() => {
             // Local decrement for smoothness based on calculated end time if available
             const now = Date.now();
@@ -317,7 +328,64 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.activeTimers.forEach(t => clearInterval(t.interval));
         this.hardwareScanner.setCustomHandler(null);
         if (this.timersSub) this.timersSub.unsubscribe();
+        if (this.screenTimer) clearInterval(this.screenTimer);
+        this.connectedSub?.unsubscribe();
+        this.pendingOpen?.unsubscribe();
+        this.socketService.removeListener('open_recipe');
+        this.socketService.emit('kiosk_screen', { recipeId: null });
         this.stopAlarm();
+    }
+
+    // ASSISTANT — what it knows about, and can do to, this screen
+
+    private screenTimer: any;
+    private connectedSub: Subscription | null = null;
+    private pendingOpen: Subscription | null = null;
+    /** What the server was last told; undefined when it has to be told again. */
+    private reportedRecipeId: number | null | undefined;
+
+    /** Tell the server which recipe is open, so "how much butter?" can be about it. */
+    private reportScreen() {
+        const recipeId = this.selectedRecipe?.id ?? null;
+        if (!this.isOnline || recipeId === this.reportedRecipeId) return;
+        this.reportedRecipeId = recipeId;
+        this.socketService.emit('kiosk_screen', { recipeId });
+    }
+
+    /** Open a recipe as if its barcode had been scanned in Cook mode. */
+    private openRecipeForAssistant(recipeId: number): { success: boolean, message?: string } {
+        if (!recipeId) return { success: false, message: 'No recipe was given.' };
+        // Leaving these would throw away what was entered.
+        if (this.activeMode !== 'NONE' || this.showLeftoverModal || this.showPrepModal) {
+            return { success: false, message: 'The kitchen screen is in the middle of something else. Finish or close it first.' };
+        }
+
+        const open = () => {
+            if (this.viewState === 'SCALE') this.closeScale();
+            this.voiceAutoListen = false;
+            this.openCook();
+            this.handleCookBarcode(`R-${recipeId}`);
+        };
+        this.pendingOpen?.unsubscribe();
+        if (this.viewState !== 'VOICE') {
+            open();
+            return { success: true };
+        }
+
+        // Asked from this screen: leaving the voice panel would cut off the
+        // reply, so wait for it to be spoken. The timeout covers silent replies.
+        const started = Date.now();
+        let spoke = false;
+        this.pendingOpen = interval(250).subscribe(() => {
+            const speaking = this.speechPlayback.speaking;
+            spoke = spoke || speaking;
+            const answered = this.voiceAnsweredAt > started;
+            const done = spoke ? !speaking : answered && Date.now() - this.voiceAnsweredAt > 2500;
+            if (this.viewState === 'VOICE' && !done && Date.now() - started < 30000) return;
+            this.pendingOpen?.unsubscribe();
+            if (this.viewState === 'VOICE') open();
+        });
+        return { success: true };
     }
 
     // ... (rest of methods)
@@ -1834,6 +1902,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
      * the microphone is closed.
      */
     onVoiceState(state: string) {
+        if (state === 'answer' || state === 'error') this.voiceAnsweredAt = Date.now();
         switch (state) {
             case 'listening':
                 this.status = 'Listening';
@@ -1859,8 +1928,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     closeVoice() {
         this.voiceAutoListen = false;
-        this.viewState = 'MAIN';
-        this.status = 'Ready';
+        // Asked from a recipe: go back to it.
+        this.viewState = this.selectedRecipe ? 'COOK' : 'MAIN';
+        this.status = this.selectedRecipe ? this.selectedRecipe.title : 'Ready';
         this.statusSubtext = '';
     }
 

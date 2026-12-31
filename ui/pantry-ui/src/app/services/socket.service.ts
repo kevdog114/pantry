@@ -11,7 +11,7 @@ import { AuthService } from './auth';
 export class SocketService {
     private socket: Socket | undefined;
     public connected$ = new BehaviorSubject<boolean>(false);
-    private listeners = new Map<string, Array<(data: any) => void>>();
+    private listeners = new Map<string, Array<(data: any, reply?: (answer: any) => void) => void>>();
 
     constructor(private authService: AuthService, private env: EnvironmentService, private http: HttpClient) {
         this.initSocket();
@@ -133,7 +133,8 @@ export class SocketService {
         }
     }
 
-    public on(eventName: string, callback: (data: any) => void) {
+    /** `reply` is only given for events the server expects an answer to. */
+    public on(eventName: string, callback: (data: any, reply?: (answer: any) => void) => void) {
         console.log(`SocketService: Registering listener for event ${eventName}`, this.socket);
 
         if (!this.listeners.has(eventName)) {

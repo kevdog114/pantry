@@ -128,7 +128,7 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
         this.playback.stop();
         this.streamSub = this.gemini
             .sendMessageStream(prompt, this.sessionId, undefined, undefined, undefined,
-                               this.speak ? 'spoken' : 'text')
+                               this.speak ? 'spoken' : 'text', true)
             .subscribe({
             next: (event: StreamEvent) => {
                 if (event.type === 'session' && event.sessionId) {

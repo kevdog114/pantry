@@ -276,6 +276,14 @@ pantry chat, so follow-up questions keep their context. Errors come back as a
 spoken sentence with HTTP 200 on purpose: OpenAI clients retry failures by
 themselves, and a retried turn could print or play something twice.
 
+### What the assistant knows about the kitchen
+
+Turns asked from the kiosk's Ask view or a voice satellite set `inKitchen`, which
+adds the recipe open on the kiosk (ingredients and steps) to the prompt. The
+kiosk page reports it with the `kiosk_screen` socket event; it is held in memory
+in `api/src/services/KioskLink.ts`, which also opens recipes (`open_recipe`) and
+reads or zeroes the scale. Weights per cup are in `api/src/lib/kitchenUnits.ts`.
+
 ### 4. Verify you got the same performance
 
 ```bash

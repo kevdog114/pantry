@@ -6,6 +6,8 @@
 import prisma from '../lib/prisma';
 import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate } from '../lib/dates';
 import { isAudioTool, callAudioTool } from '../ai/mcp/homeAudio';
+import { readScale, showRecipe, zeroScale } from '../services/KioskLink';
+import { convertKitchen } from '../lib/kitchenUnits';
 import { WeatherService } from '../services/WeatherService';
 import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById } from "../controllers/labelPrinterController";
 import { sendNotificationToUser } from '../controllers/PushController';
@@ -93,6 +95,18 @@ async function runToolHandler(
             // ========================================
             // CONTEXT TOOLS (Read-Only)
             // ========================================
+
+            case "showRecipeOnKiosk":
+                return await showRecipe(context.io, context.userId, Number(args.recipeId));
+
+            case "getScaleWeight":
+                return await readScale(context.io, context.userId);
+
+            case "zeroScale":
+                return await zeroScale(context.io, context.userId);
+
+            case "convertMeasurement":
+                return convertKitchen(args.amount, args.fromUnit, args.toUnit, args.ingredient);
 
             case "getWeatherForecast": {
                 const days = args.days || 5;

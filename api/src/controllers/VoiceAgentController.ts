@@ -83,6 +83,7 @@ export const voiceCompletion = async (req: Request, res: Response) => {
         prompt,
         sessionId,
         responseMode: "spoken",
+        inKitchen: true,
         additionalContext: `The user is talking to a speaker that has no screen, so 'chat' text is all they get. ${setting}`.trim(),
         userId: (req.user as any)?.id,
         io: req.app.get("io"),

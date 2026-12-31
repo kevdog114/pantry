@@ -46,6 +46,7 @@ const io = new Server(httpServer, {
 // Handle WebSocket upgrade for noVNC proxy
 import * as PlaywrightProxyController from './controllers/PlaywrightProxyController';
 import { startAudioToolDiscovery } from './ai/mcp/homeAudio';
+import { dropScreen, setScreen, settleReply } from './services/KioskLink';
 httpServer.on('upgrade', (req, socket, head) => {
     // Only proxy WebSocket requests to /playwright/vnc/websockify
     if (req.url?.startsWith('/playwright/vnc/websockify')) {
@@ -110,6 +111,11 @@ io.on("connection", (socket) => {
         socket.join(room);
     }
 
+
+    // The kiosk page saying which recipe is on its screen (null for none).
+    socket.on("kiosk_screen", (data) => {
+        if (kioskId && pat) setScreen(kioskId, pat.userId, socket.id, data?.recipeId);
+    });
 
     socket.on("join_kiosk", (token) => {
         console.log(`Socket ${socket.id} joining kiosk room ${token}`);
@@ -349,6 +355,7 @@ io.on("connection", (socket) => {
         // Bridge reporting weight
         if (kioskId) {
             const requestId = data.requestId;
+            if (settleReply(data)) return;
 
             if (requestId === 'poll') {
                 // Broadcast to all (UI)
@@ -369,6 +376,7 @@ io.on("connection", (socket) => {
     socket.on("tare_complete", (data) => {
         if (kioskId) {
             console.log(`Received tare_complete from Kiosk ${kioskId}`, data);
+            if (settleReply(data)) return;
             io.to(`kiosk_device_${kioskId}`).emit('tare_complete', data);
         }
     });
@@ -470,6 +478,8 @@ io.on("connection", (socket) => {
     });
 
     socket.on("disconnect", () => {
+        dropScreen(socket.id);
+
         // Remove any claims by this socket
         for (const [kId, sId] of scannerClaims.entries()) {
             if (sId === socket.id) {
