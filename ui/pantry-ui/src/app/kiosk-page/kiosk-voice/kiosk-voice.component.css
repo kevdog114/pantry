@@ -106,7 +106,7 @@
     justify-content: center;
     gap: calc(14 * var(--u));
     border: 0;
-    border-radius: calc(14 * var(--u));
+    border-radius: calc(28 * var(--u));
     background: #d3dad0;
     color: inherit;
     font: inherit;

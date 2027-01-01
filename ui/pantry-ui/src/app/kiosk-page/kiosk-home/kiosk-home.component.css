@@ -5,7 +5,6 @@
     --ink: #16233a;
     display: flex;
     flex-direction: column;
-    gap: calc(8 * var(--u));
     height: 100%;
     background: #ffffff;
     color: var(--ink);
@@ -35,11 +34,13 @@ mat-icon {
     display: grid;
     grid-template-columns: 2.1fr repeat(6, 1fr);
     grid-template-rows: 1fr 1fr;
-    gap: calc(8 * var(--u));
+    gap: calc(12 * var(--u));
+    padding: calc(12 * var(--u));
 }
 
 .tile {
     min-width: 0;
+    border-radius: calc(28 * var(--u));
     padding: calc(36 * var(--u));
     display: flex;
     flex-direction: column;

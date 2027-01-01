@@ -352,7 +352,7 @@
         </div>
         <footer>
             <button (click)="saveStore(0)" [disabled]="saving">Save, no label</button>
-            <button [class.main]="store.grams || store.count === 1" (click)="saveStore(1)" [disabled]="saving"><mat-icon>print</mat-icon>Save and print 1 label</button>
+            <button [class.main]="store.grams || store.count === 1" (click)="saveStore(1)" [disabled]="saving"><mat-icon>print</mat-icon>{{ store.grams || store.count === 1 ? 'Save and print 1 label' : 'Save and print 1' }}</button>
             <button *ngIf="!store.grams && store.count > 1" class="main" (click)="saveStore(store.count)" [disabled]="saving"><mat-icon>print</mat-icon>Save and print {{ store.count }}</button>
         </footer>
     </section>

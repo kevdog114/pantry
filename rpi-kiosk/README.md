@@ -75,6 +75,15 @@ xset s noblank
 # Allow the Docker container to communicate with the X server
 xhost +local:root
 
+# The 7 inch panel (Hosyond, MPI7002) has 1024x600 pixels and says so, but with
+# odd numbers that the Pi's HDMI driver refuses, so X falls back to a larger size
+# that the panel scales down and blurs. This is the same mode, made even. Leave it
+# out for other screens. Run it before the browser starts, so not with "&".
+xrandr --newmode 1024x600 49.00 1024 1030 1044 1312 600 602 605 622 -hsync +vsync
+xrandr --addmode HDMI-1 1024x600
+# "inverted" is for a screen mounted upside down
+xrandr --output HDMI-1 --mode 1024x600 --rotate inverted || xrandr --output HDMI-1 --rotate inverted
+
 # Run the Kiosk Docker Container
 # Run the Kiosk Startup Script
 # This script handles:

@@ -24,10 +24,11 @@ import { MatIconModule } from '@angular/material/icon';
             display: grid;
             grid-template-columns: repeat(3, 1fr);
             grid-template-rows: repeat(4, 1fr);
-            gap: calc(8 * var(--u));
+            gap: calc(12 * var(--u));
         }
         button {
             border: 0;
+            border-radius: calc(20 * var(--u));
             display: grid;
             place-items: center;
             background: var(--block);

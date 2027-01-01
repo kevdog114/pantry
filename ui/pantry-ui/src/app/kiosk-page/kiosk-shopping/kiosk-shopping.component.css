@@ -6,7 +6,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
-    gap: calc(8 * var(--u));
+    gap: calc(12 * var(--u));
     overflow-y: auto;
 }
 
@@ -40,7 +40,7 @@
     height: calc(120 * var(--u));
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: calc(8 * var(--u));
+    gap: calc(12 * var(--u));
 }
 
 .found button { padding: 0 calc(24 * var(--u)); border: calc(5 * var(--u)) solid var(--ink); background: none; font-size: calc(40 * var(--u)); line-height: 1.1; }
@@ -48,7 +48,7 @@
 .found p { grid-column: 1 / -1; align-self: center; font-size: calc(44 * var(--u)); }
 
 app-kiosk-keyboard .main {
-    width: calc(30% - 4 * var(--u));
+    width: calc(30% - 6 * var(--u));
     display: flex;
     align-items: center;
     justify-content: center;
