@@ -112,7 +112,7 @@ h2 {
 
 .item {
     display: grid;
-    grid-template-columns: calc(140 * var(--u)) minmax(0, 1fr);
+    grid-template-columns: calc(150 * var(--u)) minmax(0, 1fr);
     gap: calc(18 * var(--u));
     padding: calc(15 * var(--u)) 0;
     border-top: 2px solid var(--line);
@@ -120,6 +120,7 @@ h2 {
     line-height: 1.2;
 }
 
+.item b, .item span { min-width: 0; overflow-wrap: anywhere; }
 .item b { color: var(--butter); font-weight: 700; }
 .many .item { padding: calc(9 * var(--u)) 0; font-size: calc(32 * var(--u)); }
 .plain { margin: 0; white-space: pre-line; font-size: calc(38 * var(--u)); line-height: 1.4; }

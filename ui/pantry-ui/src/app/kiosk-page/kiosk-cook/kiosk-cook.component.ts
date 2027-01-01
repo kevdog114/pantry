@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, ElementRef, EventEmitter, Input, Output, ViewChild } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Recipe, RecipeQuickAction } from '../../types/recipe';
+import { shortUnit } from './unit';
 
 export type CookAction = 'back' | 'ask' | 'timers' | 'weigh' | 'print' | 'leftovers' | 'freeze';
 
@@ -17,10 +18,13 @@ export class KioskCookComponent {
     private _recipe!: Recipe;
     @Input({ required: true }) set recipe(recipe: Recipe) {
         this._recipe = recipe;
-        this.ingredients = (recipe.ingredients || []).map(i => ({
-            amount: [this.amount(i.amount), i.unit].filter(Boolean).join(' '),
-            name: i.name
-        }));
+        this.ingredients = (recipe.ingredients || []).map(i => {
+            const { unit, note } = shortUnit(i.unit);
+            return {
+                amount: [this.amount(i.amount), unit].filter(Boolean).join(' '),
+                name: [i.name, note].filter(Boolean).join(' ')
+            };
+        });
         // Some recipes were saved with Markdown in their steps.
         this.steps = (recipe.steps || []).map(s => s.description.replace(/\*\*|^#+\s*/g, ''));
     }
