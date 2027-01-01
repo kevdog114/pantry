@@ -14,7 +14,7 @@ REPO="${KIOSK_REPO:-klschaefer/pantry-kiosk}"
 CRASH_SECONDS="${KIOSK_CRASH_SECONDS:-30}"
 UPDATE_DELAY="${KIOSK_UPDATE_DELAY:-60}"
 
-log() { echo "[run-kiosk] $*"; }
+log() { echo "[run-kiosk] $*"; logger -t run-kiosk "$*" 2>/dev/null; }
 id_of() { docker image inspect --format '{{.Id}}' "$REPO:$1" 2>/dev/null; }
 
 # A half-written image still starts a shell, but its large programs crash.
@@ -47,6 +47,9 @@ if [ -z "$(id_of ready)" ]; then
     update
 fi
 (sleep "$UPDATE_DELAY"; update) &
+
+# Left over from a screen restart, it would block the new one by its name.
+docker rm -f "${KIOSK_NAME:-pantry-kiosk}" >/dev/null 2>&1
 
 started=$(date +%s)
 docker run "$@" "$REPO:ready"
