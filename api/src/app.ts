@@ -10,6 +10,7 @@ import * as PrepController from "./controllers/PrepController";
 import * as CookbookController from "./controllers/CookbookController";
 
 import * as ImageController from "./controllers/ImageController";
+import * as PhotoRequestController from "./controllers/PhotoRequestController";
 import * as StockItemController from "./controllers/StockItemController";
 import * as IntakeController from "./controllers/IntakeController";
 import * as TagsController from "./controllers/TagsController";
@@ -266,6 +267,17 @@ app.delete("/cookbooks/:id", CookbookController.deleteById);
 app.post("/cookbooks/:id/recipes/:recipeId", CookbookController.addRecipe);
 app.delete("/cookbooks/:id/recipes/:recipeId", CookbookController.removeRecipe);
 
+
+app.get("/photo-requests/people", PhotoRequestController.people);
+app.get("/photo-requests/missing", PhotoRequestController.missing);
+app.post("/photo-requests/wait", PhotoRequestController.wait);
+app.post("/photo-requests", PhotoRequestController.create);
+app.get("/photo-requests/:id", PhotoRequestController.show);
+app.delete("/photo-requests/:id", PhotoRequestController.close);
+app.post("/photo-requests/:id/send", PhotoRequestController.send);
+app.post("/photo-requests/:id/photo", PhotoRequestController.photo);
+app.post("/photo-requests/:id/save", PhotoRequestController.save);
+app.put("/products/:id/main-photo", PhotoRequestController.makeMain);
 
 app.post("/files", ImageController.create);
 app.get("/files/:id", ImageController.getById);

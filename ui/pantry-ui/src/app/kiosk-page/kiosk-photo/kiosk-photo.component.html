@@ -1,0 +1,84 @@
+<section class="screen" [ngClass]="(request?.kind || wish.kind) === 'question' ? 'white' : 'mint'">
+    <header>
+        <button class="back" (click)="close()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+        <h1>{{ heading }}</h1>
+    </header>
+
+    <div class="body last" *ngIf="broken">
+        <div class="lead"><mat-icon>error</mat-icon><h2 class="name long">{{ broken }}</h2></div>
+    </div>
+
+    <ng-container *ngIf="!broken && request as r">
+        <!-- WAITING FOR THE PHOTO -->
+        <div class="body ask last" *ngIf="r.state === 'asked'">
+            <div class="who">
+                <h2 class="name longest">{{ r.title }}</h2>
+                <ng-container *ngIf="picking">
+                    <p>{{ r.problem || (people.length ? 'Whose phone?' : 'No phone can be reached by itself. Scan the code.') }}</p>
+                    <div class="phones">
+                        <button *ngFor="let person of people; first as first" [class.main]="first" (click)="send(person)" [disabled]="busy">
+                            <mat-icon>smartphone</mat-icon>{{ person.name }}
+                        </button>
+                    </div>
+                </ng-container>
+                <ng-container *ngIf="!picking">
+                    <div class="sent" [class.problem]="r.problem">
+                        <mat-icon>{{ r.problem ? 'error' : 'notifications_active' }}</mat-icon>
+                        <span *ngIf="!r.problem">Tap the notification on {{ r.to!.name }}’s phone and take the photo.</span>
+                        <span *ngIf="r.problem">{{ r.problem }}</span>
+                    </div>
+                    <button class="other" (click)="someoneElse()">Ask another phone</button>
+                </ng-container>
+            </div>
+            <div class="scan">
+                <img *ngIf="code" [src]="code" alt="Code to open the camera">
+                <p>Or scan this with<br>your phone’s camera</p>
+            </div>
+        </div>
+
+        <!-- READING IT -->
+        <div class="body last" *ngIf="r.state === 'working'">
+            <div class="lead">
+                <mat-icon>hourglass_top</mat-icon>
+                <h2 class="name long">{{ r.kind === 'instructions' ? 'Reading the instructions' : r.kind === 'question' ? 'Having a look' : 'Saving the photo' }}</h2>
+                <p *ngIf="r.question">{{ r.question }}</p>
+            </div>
+        </div>
+
+        <div class="body last" *ngIf="r.state === 'review'">
+            <div class="lead">
+                <mat-icon>fact_check</mat-icon>
+                <h2 class="name long">Check them on the phone, then tap Save</h2>
+                <p>Found: {{ methodNames }}</p>
+            </div>
+        </div>
+
+        <div class="body last" *ngIf="r.state === 'failed'">
+            <div class="lead">
+                <mat-icon>error</mat-icon>
+                <h2 class="name long">{{ r.problem }}</h2>
+                <p>You can take another one on the phone.</p>
+            </div>
+        </div>
+
+        <!-- DONE -->
+        <ng-container *ngIf="r.state === 'done'">
+            <div class="body halves pictured" *ngIf="!r.answer">
+                <div class="lead">
+                    <mat-icon>check</mat-icon>
+                    <h2 class="name long">{{ r.kind === 'instructions' ? 'Instructions saved' : 'Photo saved' }}</h2>
+                    <p>{{ r.title }}{{ r.kind === 'instructions' ? ': ' + methodNames + '. Scan it on the Cook screen to follow them.' : '' }}</p>
+                </div>
+                <img [src]="picture" alt="">
+            </div>
+            <div class="body halves pictured reply" *ngIf="r.answer">
+                <div class="text">
+                    <p>“{{ r.question }}”</p>
+                    <div [ngClass]="answerSize(r.answer)">{{ r.answer }}</div>
+                </div>
+                <img [src]="picture" alt="The photo">
+            </div>
+            <footer><button class="main" (click)="close()">Done</button></footer>
+        </ng-container>
+    </ng-container>
+</section>

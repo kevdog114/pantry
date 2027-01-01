@@ -44,6 +44,16 @@
     text-wrap: pretty;
 }
 
+/* What is being talked about, beside the words. */
+.kv-photo {
+    float: right;
+    width: calc(300 * var(--u));
+    height: calc(300 * var(--u));
+    margin: 0 0 calc(16 * var(--u)) calc(32 * var(--u));
+    border-radius: calc(28 * var(--u));
+    object-fit: cover;
+}
+
 /* Lists and long answers come out of the Markdown renderer. */
 .kv-big ::ng-deep p, .kv-big ::ng-deep ul, .kv-big ::ng-deep ol { margin: 0 0 0.4em; }
 .kv-big ::ng-deep :last-child { margin-bottom: 0; }
@@ -95,7 +105,7 @@
 .kv-actions {
     flex: none;
     display: grid;
-    grid-template-columns: 2fr 1fr 1fr;
+    grid-template-columns: 1.7fr 1fr 1fr 0.8fr;
     gap: calc(16 * var(--u));
 }
 
@@ -118,7 +128,7 @@
 .kv-actions button:active { filter: brightness(0.9); }
 .kv-actions .kv-mic { background: var(--ink); color: #f3f5ee; font-size: calc(42 * var(--u)); }
 .kv-actions .kv-mic.listening { background: #b3321a; }
-.kv-actions .kv-mic:disabled { opacity: 0.45; }
+.kv-actions button:disabled { opacity: 0.45; }
 .kv-actions .playing { background: #f5c84c; }
 
 .kv-actions mat-icon {

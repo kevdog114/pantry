@@ -1,0 +1,27 @@
+/* The rest comes from kiosk-page.component.css, which this screen shares. */
+:host { position: absolute; inset: 0; z-index: 5; }
+
+.ask { flex-direction: row; gap: calc(40 * var(--u)); }
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(24 * var(--u)); }
+.who > p { font-size: calc(46 * var(--u)); }
+.who .name { max-height: calc(216 * var(--u)); overflow: hidden; }
+
+.phones { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(calc(130 * var(--u)), calc(200 * var(--u))); gap: calc(12 * var(--u)); overflow-y: auto; }
+.phones button { display: flex; align-items: center; gap: calc(28 * var(--u)); padding: 0 calc(40 * var(--u)); font-size: calc(60 * var(--u)); }
+
+.sent { flex: 1; min-height: 0; display: flex; align-items: center; gap: calc(36 * var(--u)); padding: 0 calc(40 * var(--u)); border-radius: var(--r); background: var(--block); font-size: calc(54 * var(--u)); }
+.sent mat-icon { font-size: calc(112 * var(--u)); }
+.sent.problem { background: #ff9f80; }
+.other { flex: none; height: calc(116 * var(--u)); text-align: center; font-size: calc(46 * var(--u)); }
+
+.scan { flex: none; width: calc(520 * var(--u)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(24 * var(--u)); border-radius: var(--r); background: #ffffff; text-align: center; font-size: calc(42 * var(--u)); }
+.scan img { width: calc(440 * var(--u)); height: calc(440 * var(--u)); image-rendering: pixelated; }
+
+.pictured { grid-template-columns: minmax(0, 1fr) calc(600 * var(--u)); }
+.pictured img { width: 100%; height: 100%; min-height: 0; border-radius: var(--r); object-fit: cover; }
+
+.text { min-height: 0; overflow-y: auto; }
+.text p { margin-bottom: calc(20 * var(--u)); color: #4a5870; font-size: calc(42 * var(--u)); }
+.text div { font-size: calc(58 * var(--u)); line-height: 1.2; white-space: pre-line; }
+.text .long { font-size: calc(50 * var(--u)); }
+.text .longest { font-size: calc(43 * var(--u)); }

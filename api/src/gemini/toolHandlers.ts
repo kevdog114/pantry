@@ -6,7 +6,8 @@
 import prisma from '../lib/prisma';
 import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate } from '../lib/dates';
 import { isAudioTool, callAudioTool } from '../ai/mcp/homeAudio';
-import { readScale, showRecipe, turnStep, zeroScale } from '../services/KioskLink';
+import { readScale, showRecipe, tellScreen, turnStep, zeroScale } from '../services/KioskLink';
+import * as Photos from '../services/PhotoRequests';
 import { convertKitchen } from '../lib/kitchenUnits';
 import { WeatherService } from '../services/WeatherService';
 import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById } from "../controllers/labelPrinterController";
@@ -28,6 +29,25 @@ export interface ToolContext {
      * re-issuing the same write from repeating its side effect.
      */
     turnCalls?: Map<string, any>;
+}
+
+/** The answer comes later, from PhotoRequestController, in the same chat. */
+function askForPhoto(args: any, { userId, io, sessionId }: ToolContext): any {
+    const question = String(args.question || '').trim().slice(0, 500);
+    if (!userId || !question) return { error: 'What should the photo be for?' };
+    const people = Photos.people(userId);
+    const said = String(args.person || '').trim().toLowerCase();
+    const named = said ? people.find(p => p.name.toLowerCase().includes(said)) : undefined;
+    const person = named || (said ? undefined : Photos.lastUsed(userId) || (people.length === 1 ? people[0] : undefined));
+    if (!person && people.length) return { error: `Nothing was sent yet. Ask whose phone to use: ${people.map(p => p.name).join(' or ')}.` };
+
+    const request = Photos.create({ userId, kind: 'question', title: question, question, sessionId, spoken: true });
+    const sent = !!person && Photos.send(request, person.id);
+    const shown = tellScreen(io, userId, 'photo_wanted', Photos.view(request));
+    if (sent) return { message: `${person!.name}'s phone was asked for the photo. Say only that, in a few words, without 'he' or 'she'. You have not seen anything yet.` };
+    if (shown) return { message: 'No phone could be reached, but the kitchen screen shows a code to scan with a phone. Say that in a few words.' };
+    Photos.close(request);
+    return { error: 'No phone could be reached, so there will be no photo. Tell the user that.' };
 }
 
 /** Read-only tools are safe to repeat and are never deduplicated. */
@@ -101,6 +121,9 @@ async function runToolHandler(
 
             case "turnRecipeStep":
                 return await turnStep(context.io, context.userId, args);
+
+            case "askForPhoto":
+                return askForPhoto(args, context);
 
             case "getScaleWeight":
                 return await readScale(context.io, context.userId);

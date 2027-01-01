@@ -61,6 +61,8 @@ export class KioskGroceriesComponent implements OnInit, OnDestroy {
     @Output() closed = new EventEmitter<void>();
     /** Ask how many or which date. */
     @Output() ask = new EventEmitter<Panel>();
+    /** A photo of something that has none. */
+    @Output() photo = new EventEmitter<number>();
     @Output() sound = new EventEmitter<'good' | 'bad'>();
 
     readonly places: { id: Place, name: string }[] = [{ id: 'fridge', name: 'Fridge' }, { id: 'freezer', name: 'Freezer' }, { id: 'pantry', name: 'Pantry' }];
@@ -152,6 +154,16 @@ export class KioskGroceriesComponent implements OnInit, OnDestroy {
 
     /** Still being added, changed or printed. */
     get working(): boolean { return this.busy || this.rows.some(r => r.saving || r.state === 'looking'); }
+
+    gotPhoto(productId: number): void {
+        for (const row of this.rows) if (row.entry?.productId === productId) row.entry.hasPhoto = true;
+    }
+
+    askPhoto(row: Row): void {
+        this.voice.cancel();
+        this.listening = this.talking = false;
+        this.photo.emit(row.entry!.productId);
+    }
 
     byKey(_: number, row: Row): number { return row.key; }
 

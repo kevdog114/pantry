@@ -28,6 +28,7 @@ export interface Entry {
     dates: Record<Place, string>;
     /** How long it keeps isn't known yet; ask for details. */
     needsDetails: boolean;
+    hasPhoto: boolean;
     /** What this checked off on the shopping list. */
     shoppingItemId: number | null;
 }
@@ -126,7 +127,8 @@ async function entry(product: Product, item: StockItem, quantity: number, place:
         productId: product.id, title: product.title, stockItemId: item.id, quantity, place,
         weighed: product.trackCountBy === 'weight',
         expirationDate: item.expirationDate ? storedDate(item.expirationDate) : null,
-        dates: await estimates(product), needsDetails: !hasDetails(product, place), shoppingItemId
+        dates: await estimates(product), needsDetails: !hasDetails(product, place), shoppingItemId,
+        hasPhoto: await prisma.file.count({ where: { products: { some: { id: product.id } } } }) > 0
     };
 }
 
@@ -208,6 +210,9 @@ export async function mergeProducts(fromId: number, intoId: number): Promise<voi
         await db.recipeProduct.updateMany(move);
         await db.mealPlan.updateMany(move);
         await db.recipe.updateMany({ where: { instructionForProductId: fromId }, data: { instructionForProductId: intoId } });
+        // Its pictures too, or a photo of the new one would be lost.
+        const { files } = await db.product.findUniqueOrThrow({ where: { id: fromId }, select: { files: { select: { id: true } } } });
+        await db.product.update({ where: { id: intoId }, data: { files: { connect: files } } });
         await db.product.delete({ where: { id: fromId } });
     });
 }

@@ -29,6 +29,8 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
     /** So the kiosk status bar can report what is really happening. */
     @Output() stateChange = new EventEmitter<VoiceState>();
     @Output() closed = new EventEmitter<void>();
+    /** Ask someone's phone for a photo to talk about, in this chat. */
+    @Output() wantPhoto = new EventEmitter<number | undefined>();
     /** Start listening at once: the tap that opened the panel was the press. */
     @Input() autoListen = false;
     @Input() examples = '';
@@ -53,6 +55,8 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
     speaking = false;
 
     private sessionId?: number;
+    /** A photo that goes with the next question, and then stays on the screen. */
+    photo: { id?: string, url: string } | null = null;
     private subs: Subscription[] = [];
     private streamSub?: Subscription;
 
@@ -115,6 +119,20 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
         await this.voice.start();
     }
 
+    /** Stop listening while the photo is taken. */
+    askForPhoto(): void {
+        this.voice.cancel();
+        this.playback.stop();
+        if (this.state === 'listening' || this.state === 'transcribing' || this.state === 'error') this.state = 'idle';
+        this.wantPhoto.emit(this.sessionId);
+    }
+
+    /** The photo is there: the next question is about it. */
+    usePhoto(id: string, url: string): void {
+        this.photo = { id, url };
+        void this.toggle();
+    }
+
     private onSpeechFinished(text: string): void {
         if (this.state !== 'listening' && this.state !== 'transcribing') return;
 
@@ -136,9 +154,11 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
     private ask(prompt: string): void {
         this.streamSub?.unsubscribe();
         this.playback.stop();
+        const photoId = this.photo?.id;
+        if (this.photo) this.photo = { url: this.photo.url }; // It is in the chat from now on
         this.streamSub = this.gemini
             .sendMessageStream(prompt, this.sessionId, undefined, undefined, undefined,
-                               this.speak ? 'spoken' : 'text', true)
+                               this.speak ? 'spoken' : 'text', true, photoId)
             .subscribe({
             next: (event: StreamEvent) => {
                 if (event.type === 'session' && event.sessionId) {

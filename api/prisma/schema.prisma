@@ -31,6 +31,7 @@ model Product {
   pantryLifespanDays      Int?
   stockItems              StockItem[]
   files                   File[]     @relation("ProductToFile")
+  mainFileId             Int?       // The picture to show first; the oldest one when not set
   tags                    Tag[]      @relation("ProductToTag")
   barcodes               ProductBarcode[]
   recipeProducts         RecipeProduct[] @relation("ProductIngredients")

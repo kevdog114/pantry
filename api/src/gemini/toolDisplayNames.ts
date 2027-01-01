@@ -58,6 +58,7 @@ export const toolDisplayNames: Record<string, string> = {
     // Kitchen Tools
     showRecipeOnKiosk: "Opening the recipe...",
     turnRecipeStep: "Turning the page...",
+    askForPhoto: "Asking for a photo...",
     getScaleWeight: "Reading the scale...",
     zeroScale: "Zeroing the scale...",
     convertMeasurement: "Converting...",

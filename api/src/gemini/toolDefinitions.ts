@@ -581,6 +581,18 @@ export const kitchenToolDefinitions = [
         }
     },
     {
+        name: "askForPhoto",
+        description: "Ask for a photo from the user's phone, when they want you to look at something ('look at this', 'is this done?', 'what does this label say?') or when a question can only be answered by seeing it. You have no camera yourself. The answer is given by itself once the photo is taken, so afterwards only say that the phone is ready. An earlier photo only counts for more questions about that same photo ('and what color is it?'). When they ask you to look at something, ask for a new one.",
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                question: { type: SchemaType.STRING, description: "What the user wants to know about it, as a full question" },
+                person: { type: SchemaType.STRING, description: "Whose phone, only if the user said so" }
+            },
+            required: ["question"]
+        }
+    },
+    {
         name: "getScaleWeight",
         description: "Read what the kitchen scale shows right now, in grams and ounces. Only for questions about the scale, or whether what is being weighed is enough; it does not know how much a recipe needs. Read it again each time, as an earlier reading is out of date.",
         parameters: { type: SchemaType.OBJECT, properties: {} }

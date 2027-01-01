@@ -1,5 +1,6 @@
 import { NextFunction, Response, Request } from "express";
 import prisma from '../lib/prisma';
+import { mainPhotoFirst } from '../lib/mainPhoto';
 
 export const search = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     const query = req.query.q as string;
@@ -29,7 +30,7 @@ export const search = async (req: Request, res: Response, next: NextFunction): P
         }
     });
 
-    res.send(products);
+    res.send(products.map(mainPhotoFirst));
 }
 
 export const getall = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -46,5 +47,5 @@ export const getall = async (req: Request, res: Response, next: NextFunction): P
         }
     });
 
-    res.send(products);
+    res.send(products.map(mainPhotoFirst));
 }

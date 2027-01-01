@@ -229,7 +229,12 @@ footer .main { font-size: calc(46 * var(--u)); }
 .facts .soon { background: var(--yellow); }
 .facts .expired { background: var(--coral); }
 
+/* The picture beside the name */
+.titled { min-height: 0; display: flex; align-items: center; justify-content: space-between; gap: calc(32 * var(--u)); }
+.titled img { flex: none; width: calc(220 * var(--u)); height: calc(220 * var(--u)); border-radius: var(--r); object-fit: cover; background: #ffffff; }
+
 .foot {
+    gap: calc(12 * var(--u));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -237,6 +242,8 @@ footer .main { font-size: calc(46 * var(--u)); }
     font-size: calc(44 * var(--u));
 }
 
+.foot span { flex: 1; }
+.foot button { height: calc(112 * var(--u)); display: flex; align-items: center; gap: calc(16 * var(--u)); padding: 0 calc(36 * var(--u)); font-size: calc(44 * var(--u)); white-space: nowrap; }
 .foot .main { height: calc(112 * var(--u)); padding: 0 calc(40 * var(--u)); }
 
 /* ---------- keypad beside what it is for ---------- */

@@ -20,6 +20,8 @@ import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.componen
 import { KioskShoppingComponent } from './kiosk-shopping/kiosk-shopping.component';
 import { KioskGroceriesComponent } from './kiosk-groceries/kiosk-groceries.component';
 import { Panel, Scale } from './kiosk-panel';
+import { KioskPhotoComponent } from './kiosk-photo/kiosk-photo.component';
+import { PhotoRequest, PhotoService, PhotoWish } from '../services/photo.service';
 import { KioskKeypadComponent } from './kiosk-keypad/kiosk-keypad.component';
 import { KioskCookComponent, CookAction } from './kiosk-cook/kiosk-cook.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
@@ -45,7 +47,7 @@ type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'T
         KioskKeypadComponent,
         KioskShoppingComponent,
         KioskGroceriesComponent
-    ],
+    , KioskPhotoComponent],
     providers: [
         // At the top: the buttons people press next are along the bottom.
         { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { verticalPosition: 'top', panelClass: 'kiosk-message' } },
@@ -159,7 +161,8 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         private settingsService: SettingsService,
         private hardwareService: HardwareService,
         private speechPlayback: SpeechPlaybackService,
-        private appUpdate: AppUpdateService
+        private appUpdate: AppUpdateService,
+        private photos: PhotoService
     ) { }
 
     ngOnInit(): void {
@@ -177,6 +180,9 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         this.socketService.on('recipe_step', (data, reply) => {
             this.ngZone.run(() => reply?.(this.turnStepForAssistant(data)));
         });
+
+        // The assistant asked someone's phone for a photo
+        this.socketService.on('photo_wanted', request => this.ngZone.run(() => this.photoWish = request));
 
         // The assistant opening a recipe on this screen
         this.socketService.on('open_recipe', (data, reply) => {
@@ -305,6 +311,7 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         this.pendingOpen?.unsubscribe();
         this.socketService.removeListener('open_recipe');
         this.socketService.removeListener('recipe_step');
+        this.socketService.removeListener('photo_wanted');
         this.socketService.emit('kiosk_screen', { recipeId: null });
         this.stopAlarm();
     }
@@ -329,7 +336,7 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
      * open and forgotten stop counting after a while, a recipe never does.
      */
     private get inUse(): boolean {
-        if (this.selectedRecipe || this.store || this.panel || this.groceries || this.consumeProduct || this.saving || this.shopping?.text) return true;
+        if (this.selectedRecipe || this.store || this.panel || this.photoWish || this.groceries || this.consumeProduct || this.saving || this.shopping?.text) return true;
         if (this.asking || this.speechPlayback.speaking || this.micStream) return true;
         if (this.incomingCall || (this.callState && this.callState.state !== 'DISCONNECTED')) return true;
         // A timer that ended during the reload would never ring.
@@ -1103,6 +1110,34 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         this.viewState = 'MAIN';
         this.status = 'Ready';
         this.statusSubtext = '';
+    }
+
+    // PHOTOS, taken with someone's phone
+
+    /** A photo being asked for, over the current screen. */
+    photoWish: PhotoWish | PhotoRequest | null = null;
+    @ViewChild(KioskVoiceComponent) private voicePanel?: KioskVoiceComponent;
+
+    get checkPicture(): string {
+        const file = this.checkStatusProduct?.files?.[0];
+        return file ? this.photos.picture(file.id) : '';
+    }
+
+    async photoClosed(request?: PhotoRequest) {
+        this.photoWish = null;
+        this.lastUsed = Date.now();
+        if (!request) return;
+        if (request.state === 'ready' && request.photo) this.voicePanel?.usePhoto(request.id, this.photos.questionPhoto(request.photo));
+        if (!request.productId) return;
+        if (request.kind === 'product') this.groceries?.gotPhoto(request.productId);
+        if (this.checkStatusProduct?.id === request.productId) {
+            try {
+                const product = await firstValueFrom(this.productService.Get(request.productId));
+                if (this.checkStatusProduct?.id === product.id) this.checkStatusProduct = product;
+            } catch (e) {
+                console.warn('The new picture shows next time', e);
+            }
+        }
     }
 
     // HOME AND COOK — screens that draw everything themselves
