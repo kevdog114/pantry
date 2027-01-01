@@ -1025,7 +1025,7 @@ async function fileToGenerativePart(filePath: string, mimeType: string) {
 /**
  * Strip markdown code fences and extract valid JSON from model output.
  */
-function cleanJson(text: string): string {
+export function cleanJson(text: string): string {
   const jsonStart = text.indexOf('{');
   const jsonEnd = text.lastIndexOf('}');
   if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
@@ -2323,7 +2323,7 @@ export const analyzeProductImage = async (req: Request, res: Response) => {
 
 export const postProductDetails = async (req: Request, res: Response) => {
   try {
-    const { productTitle, productId } = req.body as { productTitle: string, productId?: number };
+    const { productTitle } = req.body as { productTitle: string };
 
     if (!productTitle) {
       res.status(400).json({ message: "Product title is required" });
@@ -2378,28 +2378,6 @@ export const postProductDetails = async (req: Request, res: Response) => {
     const response = result.response;
     const jsonString = response.text();
     const data = JSON.parse(cleanJson(jsonString));
-
-    // Update product if ID provided
-    if (productId) {
-      try {
-        await prisma.product.update({
-          where: { id: productId },
-          data: {
-            freezerLifespanDays: data.freezerLifespanDays,
-            refrigeratorLifespanDays: data.refrigeratorLifespanDays,
-            openedLifespanDays: data.openedLifespanDays,
-            pantryLifespanDays: data.pantryLifespanDays,
-            // Only update trackCountBy if it's currently default 'quantity' or null? 
-            // Or just trust Gemini? User might have set it manually. 
-            // Let's only update if the current product trackBy is default or we want to overwrite.
-            // For now, let's update it. If user changed it, they can change it back or we can check.
-            trackCountBy: data.trackCountBy
-          }
-        });
-      } catch (e) {
-        console.error("Failed to update product details with AI data", e);
-      }
-    }
 
     res.json({
       message: "success",

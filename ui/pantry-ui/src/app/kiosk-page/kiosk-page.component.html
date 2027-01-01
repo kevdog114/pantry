@@ -59,50 +59,11 @@
         </div>
     </section>
 
-    <!-- ADD FOOD -->
-    <section *ngIf="activeMode === 'RESTOCK'" class="screen mint">
-        <header>
-            <button class="back" (click)="pendingProduct ? cancelRestockItem() : finishAction()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
-            <h1>Add food</h1>
-            <span class="note" *ngIf="addedCount">{{ addedCount }} added so far</span>
-            <ng-container *ngTemplateOutlet="running"></ng-container>
-        </header>
-
-        <ng-container *ngIf="!pendingProduct">
-            <div class="body">
-                <ng-container *ngTemplateOutlet="scanning; context: { prompt: 'Scan something to add' }"></ng-container>
-            </div>
-            <footer><button class="main" (click)="finishAction()">Finish</button></footer>
-        </ng-container>
-
-        <ng-container *ngIf="pendingProduct">
-            <div class="body halves">
-                <div class="lead">
-                    <p>You scanned</p>
-                    <h2 class="name" [ngClass]="nameSize(pendingProduct.title)">{{ pendingProduct.title }}</h2>
-                </div>
-                <div class="rows">
-                    <button *ngIf="pendingProduct.trackCountBy === 'weight'" (click)="openRestockWeigh()">
-                        <span>Weight<b>{{ pendingQuantity ? pendingQuantity + ' g' : 'Not weighed' }}</b></span><u>{{ pendingQuantity ? 'Weigh again' : 'Weigh' }}</u>
-                    </button>
-                    <button *ngIf="pendingProduct.trackCountBy !== 'weight'" (click)="openRestockQuantity()">
-                        <span>How many<b>{{ pendingQuantity }}</b></span><u>Change</u>
-                    </button>
-                    <button (click)="openRestockExpiration()">
-                        <span>Expires<b>{{ dayName(pendingExpiration) }}</b></span><u>Change</u>
-                    </button>
-                </div>
-            </div>
-            <footer class="add">
-                <button (click)="cancelRestockItem()" [disabled]="saving">Skip this</button>
-                <button (click)="finishRestockSession()" [disabled]="saving || !pendingQuantity">Add and finish</button>
-                <button *ngIf="pendingQuantity" class="main" (click)="confirmRestockItem()" [disabled]="saving">
-                    <mat-icon>check</mat-icon>Add, then scan the next one
-                </button>
-                <button *ngIf="!pendingQuantity" class="main" (click)="openRestockWeigh()"><mat-icon>scale</mat-icon>Weigh it</button>
-            </footer>
-        </ng-container>
-    </section>
+    <!-- PUTTING GROCERIES AWAY -->
+    <app-kiosk-groceries *ngIf="activeMode === 'RESTOCK'" [scale]="this" (closed)="finishAction()" (ask)="openPanel($event)"
+        (sound)="onGrocerySound($event)">
+        <ng-container *ngTemplateOutlet="running"></ng-container>
+    </app-kiosk-groceries>
 
     <!-- USE UP -->
     <section *ngIf="activeMode === 'CONSUME'" class="screen mint">

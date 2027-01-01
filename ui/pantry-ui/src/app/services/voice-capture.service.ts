@@ -47,6 +47,8 @@ export class VoiceCaptureService {
     /** True between stop() and the transcript arriving (or timing out). */
     private awaitingTranscript = false;
     private transcriptTimer: any = null;
+    /** Goes up with each start and cancel. */
+    private turn = 0;
 
     private readonly _listening = new BehaviorSubject<boolean>(false);
     private readonly _transcript = new BehaviorSubject<string>('');
@@ -59,6 +61,10 @@ export class VoiceCaptureService {
     /** Emits when the microphone could not be opened. */
     private readonly _error = new Subject<string>();
 
+    /** True from the first sound loud enough to be someone talking. */
+    private readonly _heard = new BehaviorSubject<boolean>(false);
+
+    readonly heard$: Observable<boolean> = this._heard.asObservable();
     readonly listening$: Observable<boolean> = this._listening.asObservable();
     readonly transcript$: Observable<string> = this._transcript.asObservable();
     readonly level$: Observable<number> = this._level.asObservable();
@@ -100,10 +106,18 @@ export class VoiceCaptureService {
         if (this._listening.value) return;
         this.bindSocket();
         this._transcript.next('');
+        this._heard.next(false);
+        const turn = ++this.turn;
 
         try {
-            this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (turn !== this.turn) { // Cancelled while it was opening
+                stream.getTracks().forEach(t => t.stop());
+                return;
+            }
+            this.stream = stream;
         } catch (err: any) {
+            if (turn !== this.turn) return;
             this._error.next(err?.message || 'Microphone unavailable');
             return;
         }
@@ -140,6 +154,7 @@ export class VoiceCaptureService {
 
             if (rms > VoiceCaptureService.SILENCE_RMS) {
                 silenceStart = Date.now();
+                if (!this._heard.value) this.ngZone.run(() => this._heard.next(true));
             } else if (Date.now() - silenceStart > VoiceCaptureService.SILENCE_MS) {
                 // Back into Angular's zone: this fires from an audio callback.
                 this.ngZone.run(() => this.stop());
@@ -157,14 +172,7 @@ export class VoiceCaptureService {
         if (!this._listening.value) return;
         this._listening.next(false);
         this.socketService.emit('speech_stop');
-
-        if (this.levelFrame !== null) { cancelAnimationFrame(this.levelFrame); this.levelFrame = null; }
-        this._level.next(0);
-        if (this.processor) { this.processor.onaudioprocess = null; this.processor.disconnect(); this.processor = null; }
-        if (this.microphone) { this.microphone.disconnect(); this.microphone = null; }
-        if (this.analyser) { this.analyser.disconnect(); this.analyser = null; }
-        if (this.audioContext) { this.audioContext.close().catch(() => undefined); this.audioContext = null; }
-        if (this.stream) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; }
+        this.closeMicrophone();
 
         this.awaitingTranscript = true;
 
@@ -182,6 +190,28 @@ export class VoiceCaptureService {
             () => this.settle(this._transcript.value.trim()),
             VoiceCaptureService.TRANSCRIPT_TIMEOUT_MS
         );
+    }
+
+    /** Close the microphone and forget what it heard: no transcript follows. */
+    cancel(): void {
+        this.turn++;
+        this.awaitingTranscript = false;
+        clearTimeout(this.transcriptTimer);
+        this._transcribing.next(false);
+        if (!this._listening.value) return;
+        this._listening.next(false);
+        this.socketService.emit('speech_cancel');
+        this.closeMicrophone();
+    }
+
+    private closeMicrophone(): void {
+        if (this.levelFrame !== null) { cancelAnimationFrame(this.levelFrame); this.levelFrame = null; }
+        this._level.next(0);
+        if (this.processor) { this.processor.onaudioprocess = null; this.processor.disconnect(); this.processor = null; }
+        if (this.microphone) { this.microphone.disconnect(); this.microphone = null; }
+        if (this.analyser) { this.analyser.disconnect(); this.analyser = null; }
+        if (this.audioContext) { this.audioContext.close().catch(() => undefined); this.audioContext = null; }
+        if (this.stream) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; }
     }
 
     /** Finish one capture cycle exactly once, whether by transcript or timeout. */

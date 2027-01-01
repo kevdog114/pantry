@@ -1,0 +1,130 @@
+<!-- SCANNED AND ADDED -->
+<section *ngIf="!naming && !checking" class="screen mint">
+    <header>
+        <button class="back" (click)="back()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+        <h1>{{ allTo || added ? 'Groceries' : 'Putting groceries away' }}</h1>
+        <span class="note" *ngIf="added">{{ added }} added</span>
+        <button class="all main" *ngIf="allTo" (click)="stopAllTo()" [attr.aria-label]="'Stop putting everything in the ' + allTo">All to the {{ allTo }}<mat-icon>close</mat-icon></button>
+        <ng-content *ngIf="!allTo"></ng-content>
+    </header>
+
+    <div class="body" *ngIf="!current">
+        <div class="lead">
+            <mat-icon>barcode_scanner</mat-icon>
+            <h2 class="name">Scan the first thing</h2>
+            <p>Everything you scan is added right away.</p>
+        </div>
+    </div>
+
+    <div class="body now" *ngIf="current as row">
+        <div class="latest" [class.undone]="row.undone">
+            <p>{{ headline }}</p>
+            <h2 *ngIf="!row.created || row.undone" [ngClass]="size(row.title)">{{ row.title }}</h2>
+            <button *ngIf="row.created && !row.undone" class="rename" (click)="startNaming(row)" [disabled]="row.saving" [attr.aria-label]="'Change the name ' + row.title">
+                <h2 [ngClass]="size(row.title)">{{ row.title }}</h2><mat-icon>edit</mat-icon>
+            </button>
+
+            <ng-container *ngIf="row.state === 'weigh'">
+                <div class="grams">
+                    <b>{{ scale.weightInGrams }}</b><i>g</i>
+                    <span>{{ scale.scaleProblem || (scale.scaleStable ? 'Steady' : 'Settling') }}<br>{{ scale.weightInLbsOz }}</span>
+                </div>
+                <div class="line weigh">
+                    <button (click)="scale.tareScale()">Set to zero</button>
+                    <button (click)="useWeight()" [disabled]="scale.weightInGrams < 1">Use it now</button>
+                    <button (click)="undo(row)">Skip</button>
+                </div>
+            </ng-container>
+
+            <ng-container *ngIf="row.state === 'unknown'">
+                <button class="main tall" (click)="startNaming(row)"><mat-icon>keyboard</mat-icon>Type what it is</button>
+                <button class="tall" (click)="undo(row)">Skip it</button>
+            </ng-container>
+
+            <ng-container *ngIf="row.state === 'added' || row.state === 'looking'">
+                <div class="line places">
+                    <button *ngFor="let p of places" [class.on]="row.place === p.id" [attr.aria-pressed]="row.place === p.id"
+                        (click)="setPlace(row, p.id)" [disabled]="row.undone">{{ p.name }}</button>
+                </div>
+                <div class="line facts3">
+                    <div class="count" *ngIf="!row.weighed">
+                        <button (click)="setCount(row, row.count - 1)" [disabled]="row.undone || row.count <= 1" aria-label="One fewer"><mat-icon>remove</mat-icon></button>
+                        <button class="number" (click)="askCount(row)" [disabled]="row.undone" aria-label="Type how many">{{ row.count }}</button>
+                        <button (click)="setCount(row, row.count + 1)" [disabled]="row.undone" aria-label="One more"><mat-icon>add</mat-icon></button>
+                    </div>
+                    <button class="two" *ngIf="row.weighed" (click)="printLabel(row)" [disabled]="row.undone || !row.entry || row.label === 'printing'">
+                        <span>{{ labelText(row) }}</span><b>{{ row.count }} g</b>
+                    </button>
+                    <button class="two" (click)="askDate(row)" [disabled]="row.undone">
+                        <span>{{ row.date === undefined ? 'Until about' : 'Until' }}</span><b>{{ until(row) }}</b>
+                    </button>
+                    <button class="undo" (click)="undo(row)">{{ row.undone ? 'Put back' : 'Undo' }}</button>
+                </div>
+            </ng-container>
+        </div>
+
+        <div class="before">
+            <button *ngFor="let other of others; trackBy: byKey" (click)="show(other)" [class.wait]="other.state === 'looking'"
+                [class.question]="!other.undone && (other.same || other.state === 'weigh' || other.state === 'unknown')">
+                <b>{{ other.title }}</b><span>{{ note(other) }}</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="bar" [class.heard]="heard">
+        <i class="left" *ngIf="listening && !talking && !heard"></i>
+        <button class="talk" (click)="toggleVoice()" [attr.aria-label]="listening ? 'Stop listening' : 'Say something'">
+            <mat-icon>{{ voiceOn ? 'mic' : 'mic_off' }}</mat-icon>
+            <span *ngIf="heard"><b>“{{ heard.said }}”</b>{{ heard.result }}</span>
+            <span *ngIf="!heard">{{ talking ? 'Hearing you' :
+                listening ? (current ? 'Listening: “freezer”, “three of them”, “undo”' : 'No barcode? Say “add bananas” or “two pounds of chicken thighs”') :
+                voiceOn ? (current ? 'Tap to talk' : 'No barcode? Tap here and say what it is') : 'Voice is off, tap to turn it on' }}</span>
+        </button>
+        <button (click)="startNaming()"><mat-icon>keyboard</mat-icon>Type it</button>
+        <button *ngIf="current || toCheck.length" (click)="done()">{{ toCheck.length ? toCheck.length + ' to check' : 'Done' }}</button>
+    </div>
+</section>
+
+<!-- WHAT IT WASN'T SURE ABOUT -->
+<section *ngIf="checking && !naming" class="screen mint">
+    <header>
+        <button class="back" (click)="back()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+        <h1>{{ toCheck.length === 1 ? 'One thing to check' : toCheck.length + ' things to check' }}</h1>
+    </header>
+    <div class="body halves">
+        <div class="lead">
+            <p>You scanned</p>
+            <h2 class="name" [ngClass]="size(checking.title)">{{ checking.title }}</h2>
+            <p *ngIf="checking.state === 'unknown'">{{ checking.barcode }}</p>
+            <p *ngIf="checking.place && checking.entry">{{ checking.count }} in the {{ checking.place }}, until {{ checking.date === undefined ? 'about ' : '' }}{{ until(checking) }}</p>
+        </div>
+        <div class="answers" *ngIf="checking.same as same">
+            <p>Is it the same as the {{ same.title }} you already keep?</p>
+            <button class="main" (click)="combine(checking)" [disabled]="busy || checking.saving"><mat-icon>check</mat-icon>Yes, count them together</button>
+            <button (click)="keepSeparate(checking)" [disabled]="busy">No, keep it separate</button>
+            <button (click)="startNaming(checking)" [disabled]="busy || checking.saving"><mat-icon>keyboard</mat-icon>That’s not what it is</button>
+        </div>
+        <div class="answers" *ngIf="checking.state === 'unknown'">
+            <p>I don’t know this barcode. What is it?</p>
+            <button class="main" (click)="startNaming(checking)"><mat-icon>keyboard</mat-icon>Type its name</button>
+            <button (click)="forget(checking)">Forget it, don’t add it</button>
+        </div>
+    </div>
+    <footer><button (click)="leave()" [disabled]="busy">Ask me next time</button></footer>
+</section>
+
+<!-- TYPING A NAME -->
+<section *ngIf="naming" class="screen mint">
+    <header>
+        <button class="back" (click)="stopNaming()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+        <h1 class="text" [class.hint]="!text"><span>{{ text || 'What is it?' }}</span><i></i></h1>
+    </header>
+    <div class="body typing">
+        <div class="found">
+            <button *ngFor="let product of found" (click)="saveName(product.title, product.id)" [disabled]="busy"><span>{{ product.title }}</span></button>
+        </div>
+        <app-kiosk-keyboard [value]="text" (valueChange)="type($event)">
+            <button class="main" (click)="saveName(text)" [disabled]="!text.trim() || busy"><mat-icon>check</mat-icon>{{ naming.row?.entry ? 'Save' : 'Add' }}</button>
+        </app-kiosk-keyboard>
+    </div>
+</section>

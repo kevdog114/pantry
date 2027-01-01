@@ -9,8 +9,7 @@ import { HttpClient } from '@angular/common/http';
 import { EnvironmentService } from '../services/environment.service';
 import { HardwareBarcodeScannerService } from '../hardware-barcode-scanner.service';
 import { ProductListService } from '../components/product-list/product-list.service';
-import { TagsService } from '../tags.service';
-import { Product, ProductTags, StockItem } from '../types/product';
+import { Product, StockItem } from '../types/product';
 import { finalize, firstValueFrom, interval, Subscription } from 'rxjs';
 
 import { Recipe, RecipeQuickAction } from '../types/recipe';
@@ -19,6 +18,8 @@ import { SocketService } from '../services/socket.service';
 import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
 import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.component';
 import { KioskShoppingComponent } from './kiosk-shopping/kiosk-shopping.component';
+import { KioskGroceriesComponent } from './kiosk-groceries/kiosk-groceries.component';
+import { Panel, Scale } from './kiosk-panel';
 import { KioskKeypadComponent } from './kiosk-keypad/kiosk-keypad.component';
 import { KioskCookComponent, CookAction } from './kiosk-cook/kiosk-cook.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
@@ -29,15 +30,6 @@ import { AppUpdateService } from '../services/app-update.service';
 import { toDateString } from '../services/calendar-date';
 
 type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'TIMERS' | 'LABELS' | 'SHOPPING' | 'PHONE' | 'VOICE';
-
-interface DateChoice { label: string; date: Date; }
-
-type Panel = { title: string } & (
-    | { kind: 'count', save: (count: number) => void }
-    | { kind: 'weight', save: (grams: number) => void }
-    | { kind: 'date', save: (date: Date) => void }
-    | { kind: 'expires', choices: DateChoice[], save: (date: Date | null) => void }
-);
 
 @Component({
     selector: 'app-kiosk-page',
@@ -51,7 +43,8 @@ type Panel = { title: string } & (
         KioskHomeComponent,
         KioskCookComponent,
         KioskKeypadComponent,
-        KioskShoppingComponent
+        KioskShoppingComponent,
+        KioskGroceriesComponent
     ],
     providers: [
         // At the top: the buttons people press next are along the bottom.
@@ -61,8 +54,9 @@ type Panel = { title: string } & (
     templateUrl: './kiosk-page.component.html',
     styleUrls: ['./kiosk-page.component.css']
 })
-export class KioskPageComponent implements OnInit, OnDestroy {
+export class KioskPageComponent implements OnInit, OnDestroy, Scale {
     @ViewChild(KioskShoppingComponent) private shopping?: KioskShoppingComponent;
+    @ViewChild(KioskGroceriesComponent) private groceries?: KioskGroceriesComponent;
 
     /** The Ask panel is open over the recipe. */
     askingInCook = false;
@@ -81,13 +75,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     checkStatusStockItem: StockItem | null = null;
     checkStatusStockItems: StockItem[] = [];
     checkStatusIsStockScan: boolean = false;
-
-    // Add food
-    pendingProduct: Product | null = null;
-    pendingExpiration: Date | null = null;
-    /** How many, or grams; 0 while it still has to be weighed. */
-    pendingQuantity = 1;
-    addedCount = 0;
 
     // Use up: an item kept by weight, waiting to hear how much is left
     consumeProduct: Product | null = null;
@@ -167,7 +154,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         private http: HttpClient,
         private socketService: SocketService,
         private productService: ProductListService,
-        private tagsService: TagsService,
         private ngZone: NgZone,
         private sipService: SipService,
         private settingsService: SettingsService,
@@ -343,7 +329,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
      * open and forgotten stop counting after a while, a recipe never does.
      */
     private get inUse(): boolean {
-        if (this.selectedRecipe || this.store || this.panel || this.pendingProduct || this.consumeProduct || this.saving || this.shopping?.text) return true;
+        if (this.selectedRecipe || this.store || this.panel || this.groceries || this.consumeProduct || this.saving || this.shopping?.text) return true;
         if (this.asking || this.speechPlayback.speaking || this.micStream) return true;
         if (this.incomingCall || (this.callState && this.callState.state !== 'DISCONNECTED')) return true;
         // A timer that ended during the reload would never ring.
@@ -490,8 +476,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.sessionLog = [];
         this.lastScan = null;
 
-        this.pendingProduct = null;
-        this.addedCount = 0;
         this.consumeProduct = null;
         this.consumeTargetItem = null;
         this.checkStatusProduct = null;
@@ -500,7 +484,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.checkStatusIsStockScan = false;
 
         if (mode === 'RESTOCK') {
-            this.hardwareScanner.setCustomHandler(this.handleRestockBarcode.bind(this));
+            this.hardwareScanner.setCustomHandler(this.handleGroceryBarcode.bind(this));
         } else if (mode === 'CONSUME') {
             this.hardwareScanner.setCustomHandler(this.handleConsumeBarcode.bind(this));
         } else if (mode === 'CHECK_STATUS') {
@@ -527,41 +511,25 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     /** Back to the Food menu. */
     finishAction() {
         this.activeMode = 'NONE';
-        this.pendingProduct = null;
+        this.closePanel();
         this.consumeProduct = null;
         this.openInventoryMenu();
     }
 
+    /** What a barcode or label belongs to; null when the pantry doesn't know it. */
     async resolveBarcode(rawBarcode: string): Promise<{ product: Product | null, stockItem: StockItem | null }> {
-        const lower = rawBarcode.toLowerCase();
-
         try {
-            if (lower.startsWith('sk-') || lower.startsWith('s2-')) {
-                // Stock Item Lookup
-                const idStr = rawBarcode.substring(3);
-                try {
-                    const item = await firstValueFrom(this.http.get<StockItem>(this.env.apiUrl + "/stock-items/" + idStr));
-                    if (item && item.productId) {
-                        const product = await firstValueFrom(this.productService.Get(item.productId));
-                        return { product, stockItem: item };
-                    }
-                } catch (e) {
-                    // Stock item not found
-                    return { product: null, stockItem: null };
-                }
-            } else {
-                // Product Barcode Lookup
-                try {
-                    const product = await firstValueFrom(this.http.get<Product>(this.env.apiUrl + "/barcodes/products?barcode=" + rawBarcode));
-                    return { product, stockItem: null };
-                } catch (e) {
-                    return { product: null, stockItem: null };
-                }
+            if (/^s[k2]-/i.test(rawBarcode)) {
+                const stockItem = await firstValueFrom(this.http.get<StockItem>(this.env.apiUrl + "/stock-items/" + rawBarcode.substring(3)));
+                if (!stockItem?.productId) return { product: null, stockItem: null };
+                return { product: await firstValueFrom(this.productService.Get(stockItem.productId)), stockItem };
             }
-        } catch (e) {
-            console.error("Error resolving barcode", e);
+            const product = await firstValueFrom(this.http.get<Product>(this.env.apiUrl + "/barcodes/products?barcode=" + encodeURIComponent(rawBarcode)));
+            return { product, stockItem: null };
+        } catch (e: any) {
+            if (e?.status === 404) return { product: null, stockItem: null };
+            throw e; // Not reaching the server says nothing about the barcode
         }
-        return { product: null, stockItem: null };
     }
 
     async handleMainBarcode(barcode: string) {
@@ -595,75 +563,15 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
     }
 
-    async handleRestockBarcode(barcode: string) {
-        if (!barcode) return;
-
-        // HOME ASSISTANT SCAN — handled by backend MQTT
-        if (barcode.toLowerCase().startsWith('ha:')) {
-            this.addToLog("Home Assistant", barcode.substring(3), 'success');
-            this.playSuccessSound();
-            this.showTempStatus("Sent to Home Assistant", barcode.substring(3), 3000);
-            return;
-        }
-
-        // Scanning the next thing adds the one before it.
+    /** Everything scanned while putting groceries away. */
+    handleGroceryBarcode(barcode: string) {
         this.closePanel();
-        if (this.pendingProduct) {
-            if (!this.pendingQuantity) {
-                this.snackBar.open(`${this.pendingProduct.title} was not added: it still had to be weighed`, 'Close', { duration: 6000 });
-            } else if (!await this.saveCurrentPendingItem()) {
-                return;
-            }
-        }
-        this.cancelRestockItem();
+        this.groceries?.scan(barcode);
+    }
 
-        this.status = 'Checking the pantry';
-        this.lastScan = { title: 'Looking it up', status: '', type: 'info' };
-
-        try {
-            const { product, stockItem } = await this.resolveBarcode(barcode);
-
-            if (product) {
-                // Default Exp logic with Gemini Enhancement
-                let days = product.refrigeratorLifespanDays || product.pantryLifespanDays;
-
-                if (!days) {
-                    this.status = `Working out how long ${product.title} keeps`;
-
-                    try {
-                        const geminiRes = await firstValueFrom(this.http.post<any>(this.env.apiUrl + "/gemini/product-details", {
-                            productTitle: product.title,
-                            productId: product.id
-                        }));
-                        if (geminiRes && geminiRes.data) {
-                            // We prefer refrigerator lifespan for fresh items usually
-                            const gDays = geminiRes.data.refrigeratorLifespanDays || geminiRes.data.pantryLifespanDays;
-                            if (gDays) {
-                                days = gDays;
-                                // Automatically saved to product on backend if productId was provided
-                            }
-                        }
-                    } catch (e) {
-                        console.warn("Gemini expiration lookup failed", e);
-                    }
-                }
-
-                this.offerToAdd(product, days);
-            } else {
-                // Not Found
-                if (barcode.toLowerCase().startsWith('sk-') || barcode.toLowerCase().startsWith('s2-')) {
-                    this.addToLog("That label isn't in the pantry", 'It was probably used up already', 'error');
-                    this.playErrorSound();
-                    return;
-                }
-                await this.handleNewProduct(barcode);
-            }
-        } catch (err) {
-            console.error("Scan Error", err);
-            this.addToLog("That didn't work", 'Scan it again', 'error');
-            this.playErrorSound();
-            setTimeout(() => this.status = "Scan Barcode...", 3000);
-        }
+    onGrocerySound(sound: 'good' | 'bad') {
+        if (sound === 'good') this.playSuccessSound();
+        else this.playErrorSound();
     }
 
     async handleConsumeBarcode(barcode: string) {
@@ -923,197 +831,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         return name.length > 60 ? 'longest' : name.length > 28 ? 'long' : '';
     }
 
-    async handleNewProduct(barcode: string) {
-        this.status = 'Not seen before, looking up the product';
-
-        // OFF Lookup
-        let offProductName: string = '';
-        let offBrand: string = '';
-        try {
-            const offRes = await firstValueFrom(this.http.get<any>("https://world.openfoodfacts.org/api/v2/product/" + barcode));
-            if (offRes && offRes.product) {
-                offProductName = offRes.product.product_name || '';
-                offBrand = offRes.product.brands || '';
-            }
-        } catch (e) { console.warn("OFF lookup failed"); }
-
-        // Even without OFF data, proceed — Gemini may still identify 
-        // the product from the barcode number alone.
-        const productName = offProductName || `Barcode ${barcode}`;
-        const brand = offBrand;
-
-        this.status = 'Seeing if it is something we already keep';
-
-        // Gemini Match Check — try to link to an existing product
-        let matchId: number | null = null;
-        // Only attempt match if we have a real product name from OFF
-        if (offProductName) {
-            try {
-                const matchRes = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/gemini/product-match`, {
-                    productName,
-                    brand
-                }));
-                matchId = matchRes.matchId || null;
-
-                if (matchId) {
-                    // LINK to existing
-                    try {
-                        const existingProduct = await firstValueFrom(this.productService.Get(matchId));
-
-                        // Add barcode to product
-                        const updatedBarcodes = existingProduct.barcodes || [];
-                        updatedBarcodes.push({
-                            barcode: barcode,
-                            brand: brand,
-                            description: "Added via Kiosk",
-                            tags: [],
-                            ProductId: existingProduct.id,
-                            id: 0,
-                            quantity: 1
-                        });
-
-                        const updatePayload = {
-                            ...existingProduct,
-                            barcodes: updatedBarcodes
-                        };
-
-                        await firstValueFrom(this.productService.Update(updatePayload));
-
-                        this.offerToAdd(existingProduct, existingProduct.refrigeratorLifespanDays);
-                        return;
-                    } catch (linkErr) {
-                        console.error("Failed to link to existing product", linkErr);
-                        // Fall through to create new
-                        matchId = null;
-                    }
-                }
-            } catch (matchErr) {
-                console.warn("Gemini product-match failed, will create new product", matchErr);
-            }
-        }
-
-        // CREATE NEW — attempt with Gemini barcode-details, with OFF fallback
-        let details: any = null;
-        try {
-            this.status = 'Filling in the details';
-            const detailsRes = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/gemini/barcode-details`, {
-                productName,
-                brand,
-                existingProductTitle: ""
-            }));
-            details = detailsRes.data;
-        } catch (e) {
-            console.warn("Gemini barcode-details failed, will use OFF data if available", e);
-        }
-
-        // Determine the best title: prefer Gemini, fall back to OFF
-        const geminiTitle = details?.title;
-        const isGenericTitle = !geminiTitle || geminiTitle === 'Unknown Product' || geminiTitle === 'New Product' || geminiTitle === `Barcode ${barcode}`;
-        const candidateTitle = isGenericTitle ? offProductName : geminiTitle;
-
-        // If we have NO usable title at all (no OFF data, no Gemini), give up
-        if (!candidateTitle) {
-            this.addToLog("I don't know that one", 'Add it from a phone or computer first', 'error');
-            this.playErrorSound();
-            setTimeout(() => this.status = "Scan Barcode...", 3000);
-            return;
-        }
-
-        // Resolve Tags (wrapped in its own try-catch so failures don't block creation)
-        const tagIds: number[] = [];
-        try {
-            if (details?.tags && Array.isArray(details.tags)) {
-                const allTags = await firstValueFrom(this.tagsService.GetAll());
-                for (const tagName of details.tags) {
-                    const existing = allTags.find(t => t.name.toLowerCase() === tagName.toLowerCase());
-                    if (existing) {
-                        tagIds.push(existing.id);
-                    } else {
-                        try {
-                            const newTag = await firstValueFrom(this.tagsService.Create({ name: tagName, group: 'General' } as any));
-                            tagIds.push(newTag.id);
-                        } catch (e) { console.warn("Tag create failed", e); }
-                    }
-                }
-            }
-        } catch (e) {
-            console.warn("Tag resolution failed, creating product without tags", e);
-        }
-
-        // Create Product
-        try {
-            const newProductPayload: any = {
-                title: candidateTitle,
-                tagIds: tagIds,
-                barcodes: [{
-                    barcode: barcode,
-                    brand: details?.brand || brand || "",
-                    description: details?.description || "",
-                    tags: [],
-                    quantity: 1
-                }],
-                refrigeratorLifespanDays: details?.refrigeratorLifespanDays,
-                freezerLifespanDays: details?.freezerLifespanDays,
-                openedLifespanDays: details?.openedLifespanDays,
-                trackCountBy: details?.trackCountBy || 'quantity',
-                autoPrintLabel: details?.autoPrintLabel || false,
-            };
-
-            const createdProduct = await firstValueFrom(this.productService.Create(newProductPayload));
-
-            this.offerToAdd(createdProduct, createdProduct.refrigeratorLifespanDays);
-            return;
-
-        } catch (e) {
-            console.error("Product creation failed", e);
-            this.addToLog(candidateTitle, 'Could not be saved. Scan it again', 'error');
-            this.playErrorSound();
-            setTimeout(() => this.status = "Scan Barcode...", 3000);
-        }
-    }
-
-    async addStock(product: Product, quantity: number, explicitExpiration?: Date | null): Promise<StockItem | null> {
-        // Create stock item
-        const today = new Date();
-
-        let expDate: Date | null | undefined = explicitExpiration;
-
-        // If explicitExpiration is not provided, use default calculation
-        if (expDate === undefined) {
-            // Default expiration?
-            const days = product.refrigeratorLifespanDays || 365;
-            const d = new Date();
-            d.setDate(today.getDate() + days);
-            d.setHours(0, 0, 0, 0);
-            expDate = d;
-        }
-
-        // If expDate is null (meaning 'None'), we should probably set it to null in payload
-        // The API/Type expects Date | null.
-
-        return await firstValueFrom(this.productService.CreateStock({
-            productId: product.id,
-            quantity: quantity,
-            canPartialUse: product.trackCountBy === 'weight',
-            expirationDate: expDate as any,
-            productBarcodeId: product.barcodes?.[0]?.id || 0,
-            opened: false,
-            frozen: false,
-            expirationExtensionAfterThaw: 0,
-            unit: product.trackCountBy === 'weight' ? 'g' : 'unit'
-        }), { defaultValue: null });
-    }
-
-    /** Ask how many and when it expires, before adding it. */
-    private offerToAdd(product: Product, days?: number | null) {
-        if (this.activeMode !== 'RESTOCK') return; // Left while it was being looked up
-        this.pendingProduct = product;
-        this.pendingQuantity = product.trackCountBy === 'weight' ? 0 : 1;
-        this.pendingExpiration = this.daysFromToday(days || 365);
-        this.lastScan = null;
-        this.playSuccessSound();
-    }
-
     private daysFromToday(days: number): Date {
         const date = new Date();
         date.setHours(0, 0, 0, 0);
@@ -1127,68 +844,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         date.setMonth(date.getMonth() + months);
         if (date.getDate() !== day) date.setDate(0); // August 31 and 6 months is the end of February
         return date;
-    }
-
-    openRestockWeigh() {
-        this.openPanel({ kind: 'weight', title: 'Weigh it', save: grams => this.pendingQuantity = grams });
-    }
-
-    openRestockQuantity() {
-        this.openPanel({ kind: 'count', title: 'How many?', save: count => this.pendingQuantity = count });
-    }
-
-    openRestockExpiration() {
-        this.openPanel({
-            kind: 'expires', title: 'When does it expire?', save: date => this.pendingExpiration = date,
-            choices: [
-                { label: '4 days', date: this.daysFromToday(4) },
-                { label: '1 week', date: this.daysFromToday(7) },
-                { label: '2 weeks', date: this.daysFromToday(14) },
-                { label: '6 months', date: this.monthsFromToday(6) },
-                { label: '1 year', date: this.monthsFromToday(12) },
-                { label: '2 years', date: this.monthsFromToday(24) }
-            ]
-        });
-    }
-
-    cancelRestockItem() {
-        this.closePanel();
-        this.pendingProduct = null;
-        this.status = this.scanPrompt;
-        this.statusSubtext = '';
-    }
-
-    private async saveCurrentPendingItem(): Promise<boolean> {
-        const product = this.pendingProduct;
-        if (!product || !this.pendingQuantity || this.saving) return false;
-        this.saving = true;
-        try {
-            await this.addStock(product, this.pendingQuantity, this.pendingExpiration);
-            this.addedCount++;
-            const amount = product.trackCountBy === 'weight' ? `${this.pendingQuantity} g` : this.pendingQuantity;
-            const until = this.pendingExpiration ? `, good until ${this.dayName(this.pendingExpiration)}` : '';
-            this.addToLog(product.title, `${amount} added${until}`, 'success');
-            return true;
-        } catch (e) {
-            this.failed(`${product.title} could not be added. Try again`, e);
-            return false;
-        } finally {
-            this.saving = false;
-        }
-    }
-
-    async confirmRestockItem() {
-        if (await this.saveCurrentPendingItem()) {
-            this.playSuccessSound();
-            this.cancelRestockItem();
-        }
-    }
-
-    async finishRestockSession() {
-        if (await this.saveCurrentPendingItem()) {
-            this.playSuccessSound();
-            this.finishAction();
-        }
     }
 
     // PANELS — how many, how heavy, which date
@@ -1724,7 +1379,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             this.failed('That is a recipe card. Scan something to buy.', barcode);
             return;
         }
-        const { product } = await this.resolveBarcode(barcode);
+        let product: Product | null;
+        try {
+            ({ product } = await this.resolveBarcode(barcode));
+        } catch (e) {
+            return this.failed('That didn’t work. Scan it again.', e);
+        }
         if (!this.shopping) return; // Left the screen meanwhile
         if (!product) {
             this.failed('That isn’t in the pantry yet. Type its name instead.', barcode);

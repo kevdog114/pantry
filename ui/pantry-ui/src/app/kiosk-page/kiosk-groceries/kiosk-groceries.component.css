@@ -1,0 +1,83 @@
+/* The rest comes from kiosk-page.component.css, which this screen shares. */
+.all { flex: none; height: calc(108 * var(--u)); padding: 0 calc(32 * var(--u)); display: flex; align-items: center; gap: calc(20 * var(--u)); font-size: calc(42 * var(--u)); }
+
+.now { flex-direction: row; gap: calc(24 * var(--u)); padding-bottom: 0; }
+
+.latest {
+    flex: none;
+    width: calc(880 * var(--u));
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: calc(18 * var(--u));
+    padding: calc(30 * var(--u)) calc(32 * var(--u)) calc(32 * var(--u));
+    border-radius: var(--r);
+    background: var(--block);
+}
+
+.latest p { font-size: calc(42 * var(--u)); }
+.latest h2 { flex: 1; min-height: 0; display: grid; align-items: center; overflow: hidden; padding-bottom: calc(10 * var(--u)); font-size: calc(92 * var(--u)); text-wrap: balance; overflow-wrap: anywhere; }
+.latest h2.long { font-size: calc(76 * var(--u)); }
+.latest h2.longest { font-size: calc(54 * var(--u)); }
+.latest.undone h2 { text-decoration: line-through; }
+.latest button { background: #ffffff; text-align: center; font-size: calc(46 * var(--u)); line-height: 1.1; }
+.latest button.on, .latest button.main { background: var(--ink); }
+.latest .tall { flex: none; height: calc(124 * var(--u)); display: flex; align-items: center; justify-content: center; gap: calc(18 * var(--u)); }
+
+.line { flex: none; height: calc(120 * var(--u)); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: calc(12 * var(--u)); }
+.latest .places button { font-size: calc(50 * var(--u)); }
+.facts3 { grid-auto-columns: auto; grid-template-columns: calc(316 * var(--u)) 1fr calc(212 * var(--u)); }
+.weigh { grid-auto-columns: auto; grid-template-columns: 1fr 1fr calc(190 * var(--u)); }
+
+.count { display: grid; grid-template-columns: calc(104 * var(--u)) 1fr calc(104 * var(--u)); border-radius: var(--r); background: #ffffff; }
+.count button { display: grid; place-items: center; }
+.latest .number { font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-weight: 700; font-size: calc(76 * var(--u)); line-height: 1; }
+
+.latest .two { min-width: 0; padding: 0 calc(24 * var(--u)); text-align: left; font-size: calc(40 * var(--u)); line-height: 1.05; }
+.two span, .two b { display: block; white-space: nowrap; }
+.two b { font-size: calc(60 * var(--u)); line-height: 0.95; }
+
+.grams { flex: none; display: flex; align-items: center; gap: calc(24 * var(--u)); }
+.grams b { font-size: calc(230 * var(--u)); line-height: 0.85; font-variant-numeric: tabular-nums; }
+.grams i { align-self: flex-end; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-weight: 700; font-style: normal; font-size: calc(90 * var(--u)); line-height: 1; }
+.grams span { margin-left: auto; text-align: right; font-size: calc(42 * var(--u)); }
+
+.before { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(12 * var(--u)); overflow-y: auto; }
+.before button { flex: none; min-width: 0; height: calc(141 * var(--u)); padding: 0 calc(28 * var(--u)); border: calc(5 * var(--u)) solid transparent; line-height: 1.12; }
+.before b, .before span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.before b { font-family: Barlow, 'Arial Narrow', sans-serif; font-weight: 600; font-size: calc(46 * var(--u)); line-height: 1.15; }
+.before span { font-size: calc(40 * var(--u)); font-weight: 500; }
+.before .wait { border: calc(5 * var(--u)) dashed var(--ink); background: none; }
+.before .question { background: var(--yellow); }
+
+.bar {
+    position: relative;
+    flex: none;
+    height: calc(144 * var(--u));
+    margin-top: calc(24 * var(--u));
+    display: flex;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    padding: calc(12 * var(--u)) calc(24 * var(--u)) 0 calc(24 * var(--u));
+    background: var(--ink);
+    color: #ffffff;
+}
+
+.bar > button { flex: none; height: calc(108 * var(--u)); padding: 0 calc(40 * var(--u)); display: flex; align-items: center; gap: calc(16 * var(--u)); background: #ffffff; color: var(--ink); font-size: calc(46 * var(--u)); white-space: nowrap; }
+.bar > .talk { flex: 1; min-width: 0; padding: 0 calc(24 * var(--u)); gap: calc(28 * var(--u)); background: none; color: inherit; font-size: calc(40 * var(--u)); line-height: 1.15; white-space: normal; }
+.talk span { min-width: 0; }
+.talk b { display: block; overflow: hidden; font-size: calc(56 * var(--u)); white-space: nowrap; text-overflow: ellipsis; }
+.heard { background: var(--yellow); color: var(--ink); }
+.heard > button:not(.talk) { background: var(--ink); color: #ffffff; }
+
+/* How much longer it listens */
+.left { position: absolute; top: 0; left: 0; width: 100%; height: calc(12 * var(--u)); background: var(--yellow); transform-origin: left; animation: left 5s linear forwards; }
+@keyframes left { to { transform: scaleX(0); } }
+
+.answers { display: flex; flex-direction: column; gap: calc(12 * var(--u)); }
+.answers p { padding: calc(12 * var(--u)) 0 calc(20 * var(--u)); font-size: calc(50 * var(--u)); }
+.answers button { flex: 1; max-height: calc(180 * var(--u)); display: flex; align-items: center; justify-content: center; gap: calc(18 * var(--u)); font-size: calc(50 * var(--u)); }
+
+/* Something new: its name can be tapped to change it. */
+.latest .rename { flex: 1; min-height: 0; display: flex; align-items: center; gap: calc(20 * var(--u)); background: none; text-align: left; }
+.rename h2 { flex: none; max-width: calc(100% - 90 * var(--u)); max-height: 100%; }

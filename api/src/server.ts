@@ -518,6 +518,8 @@ io.on("connection", (socket) => {
         }
 
         speechClient = new net.Socket();
+        whisperBuffer = '';
+        whisperState = 'LINE';
 
         const WHISPER_HOST = process.env.WHISPER_HOST || 'localhost';
         const WHISPER_PORT = parseInt(process.env.WHISPER_PORT || '10300', 10);
@@ -536,7 +538,9 @@ io.on("connection", (socket) => {
             speechClient?.write(startMsg);
         });
 
+        const client = speechClient;
         speechClient.on('data', (data) => {
+            if (client !== speechClient) return; // What the one before heard
             whisperBuffer += data.toString();
 
             while (true) {
@@ -589,7 +593,7 @@ io.on("connection", (socket) => {
     });
 
     socket.on("speech_data", (chunk: any) => {
-        if (speechClient && !speechClient.destroyed) {
+        if (speechClient?.writable) {
             // Buffer comes as generic data, ensure it is buffer
             // Socket.io handles binary as buffer usually
 
@@ -608,6 +612,12 @@ io.on("connection", (socket) => {
         }
     });
 
+    // Nobody said anything, so there is nothing to transcribe.
+    socket.on("speech_cancel", () => {
+        speechClient?.destroy();
+        speechClient = null;
+    });
+
     socket.on("speech_stop", () => {
         if (speechClient && !speechClient.destroyed) {
             const stopMsg = JSON.stringify({
@@ -616,9 +626,10 @@ io.on("connection", (socket) => {
             speechClient.write(stopMsg);
 
             // Allow some time for final response
+            const finished = speechClient; // Another one may have started by then
             setTimeout(() => {
-                if (speechClient && !speechClient.destroyed) {
-                    speechClient.end();
+                if (!finished.destroyed) {
+                    finished.end();
                 }
             }, 2000);
         }

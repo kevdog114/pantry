@@ -1,0 +1,29 @@
+/* Typing a name on the kiosk's own keyboard, with suggestions above it. */
+.text { display: flex; align-items: center; }
+.text span { overflow: hidden; white-space: pre; }
+.text.hint { font-weight: 600; }
+.text i { flex: none; width: calc(6 * var(--u)); height: calc(76 * var(--u)); margin-left: calc(6 * var(--u)); background: var(--ink); }
+.text.hint i { order: -1; margin: 0 calc(12 * var(--u)) 0 0; }
+
+.typing { gap: calc(16 * var(--u)); padding-bottom: calc(24 * var(--u)); }
+
+.found {
+    flex: none;
+    height: calc(120 * var(--u));
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: calc(12 * var(--u));
+}
+
+.found button { padding: 0 calc(24 * var(--u)); border: calc(5 * var(--u)) solid var(--ink); background: none; font-size: calc(40 * var(--u)); line-height: 1.1; }
+.found span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.found p { grid-column: 1 / -1; align-self: center; font-size: calc(44 * var(--u)); }
+
+app-kiosk-keyboard .main {
+    width: calc(30% - 6 * var(--u));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(18 * var(--u));
+    font-size: calc(48 * var(--u));
+}

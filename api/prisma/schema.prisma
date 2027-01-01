@@ -35,6 +35,7 @@ model Product {
   barcodes               ProductBarcode[]
   recipeProducts         RecipeProduct[] @relation("ProductIngredients")
   trackCountBy           String     @default("quantity") // "quantity" or "weight"
+  storage                String?    // Where it was put last: "fridge", "freezer" or "pantry"
   shoppingListItems    ShoppingListItem[]
   createdAt              DateTime   @default(now())
   updatedAt              DateTime   @updatedAt

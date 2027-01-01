@@ -11,6 +11,7 @@ import * as CookbookController from "./controllers/CookbookController";
 
 import * as ImageController from "./controllers/ImageController";
 import * as StockItemController from "./controllers/StockItemController";
+import * as IntakeController from "./controllers/IntakeController";
 import * as TagsController from "./controllers/TagsController";
 import * as GeminiController from "./controllers/GeminiController";
 import * as AuthController from "./controllers/AuthController";
@@ -278,6 +279,15 @@ app.put("/stock-items/:id", StockItemController.update);
 app.patch("/stock-items/:id", StockItemController.update);
 
 app.get("/barcodes/products", ProductsController.searchProductByBarcode);
+
+// Putting groceries away at the kiosk
+app.post("/intake/scan", IntakeController.scan);
+app.post("/intake/identify", IntakeController.identify);
+app.post("/intake/add", IntakeController.add);
+app.post("/intake/details", IntakeController.details);
+app.post("/intake/change", IntakeController.change);
+app.post("/intake/undo", IntakeController.undo);
+app.post("/intake/correct", IntakeController.correct);
 
 app.get("/tags", TagsController.getAll);
 app.get("/tags/:id", TagsController.getById);

@@ -14,7 +14,7 @@ import { KioskKeyboardComponent } from '../kiosk-keyboard/kiosk-keyboard.compone
     standalone: true,
     imports: [CommonModule, MatIconModule, KioskKeyboardComponent],
     templateUrl: './kiosk-shopping.component.html',
-    styleUrls: ['../kiosk-page.component.css', './kiosk-shopping.component.css']
+    styleUrls: ['../kiosk-page.component.css', '../kiosk-typing.css', './kiosk-shopping.component.css']
 })
 export class KioskShoppingComponent implements OnInit, OnDestroy {
     @Output() closed = new EventEmitter<void>();
