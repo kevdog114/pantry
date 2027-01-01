@@ -269,6 +269,7 @@ app.delete("/cookbooks/:id/recipes/:recipeId", CookbookController.removeRecipe);
 app.post("/files", ImageController.create);
 app.get("/files/:id", ImageController.getById);
 app.delete("/files/:id", ImageController.deleteById);
+app.get("/stock-items/use-soon", StockItemController.getUseSoon);
 app.get("/stock-items/:id", StockItemController.getById);
 app.post("/stock-items", StockItemController.create);
 app.delete("/stock-items/:id", StockItemController.deleteById);

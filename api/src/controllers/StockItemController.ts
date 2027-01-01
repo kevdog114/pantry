@@ -1,6 +1,34 @@
 import { NextFunction, Request, Response } from "express";
 import prisma from '../lib/prisma';
-import { getTimezone, parseCalendarDate } from '../lib/dates';
+import { calendarDateFromToday, getTimezone, parseCalendarDate } from '../lib/dates';
+
+/**
+ * Food to use within a week, for the kiosk's home screen. Frozen food keeps,
+ * and dates already past are mostly things nobody removed, so neither counts.
+ */
+export const getUseSoon = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
+    try {
+        const today = await calendarDateFromToday(0);
+        const items = await prisma.stockItem.findMany({
+            where: {
+                frozen: false,
+                quantity: { gt: 0 },
+                expirationDate: { gte: today, lte: await calendarDateFromToday(7) }
+            },
+            include: { product: { select: { title: true } } },
+            orderBy: { expirationDate: 'asc' }
+        });
+        const soonest = new Map<number, { name: string, days: number }>();
+        for (const item of items) {
+            if (soonest.has(item.productId)) continue;
+            const days = Math.round((item.expirationDate!.getTime() - today.getTime()) / 86400000);
+            soonest.set(item.productId, { name: item.product.title, days });
+        }
+        res.json([...soonest.values()]);
+    } catch (error) {
+        next(error);
+    }
+}
 
 export const deleteById = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     const id = parseInt(req.params.id);

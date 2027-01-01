@@ -18,6 +18,8 @@ export class SpeechPlaybackService {
      */
     private static readonly PREF_KEY = 'pantry.speakReplies';
 
+    /** Goes up with every stop, so speech still being prepared then never starts. */
+    private turn = 0;
     private audio: HTMLAudioElement | null = null;
     private objectUrl: string | null = null;
 
@@ -62,6 +64,7 @@ export class SpeechPlaybackService {
         if (!this._enabled.value || !trimmed) return;
 
         this.stop();
+        const turn = this.turn;
         try {
             const res = await fetch(`${this.env.apiUrl}/tts/speak`, {
                 method: 'POST',
@@ -75,6 +78,7 @@ export class SpeechPlaybackService {
             }
 
             const blob = await res.blob();
+            if (turn !== this.turn) return;
             this.objectUrl = URL.createObjectURL(blob);
             const audio = new Audio(this.objectUrl);
             this.audio = audio;
@@ -101,6 +105,7 @@ export class SpeechPlaybackService {
 
     /** Cut playback short — used when a new turn starts. */
     stop(): void {
+        this.turn++;
         if (this.audio) {
             this.audio.pause();
             this.audio.onended = null;

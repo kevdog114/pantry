@@ -1,0 +1,52 @@
+<header>
+    <button class="back" (click)="action.emit('back')" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+    <h1>{{ recipe.title }}</h1>
+    <button class="timer" *ngFor="let timer of timers.slice(0, 2)" (click)="action.emit('timers')"
+        [class.ending]="timer.remainingSeconds < 30">
+        <span>{{ timer.name || 'Timer' }}</span><b>{{ time(timer.remainingSeconds) }}</b>
+    </button>
+</header>
+
+<div class="body">
+    <section class="ingredients" [class.many]="ingredients.length > 7">
+        <h2>Ingredients</h2>
+        <div class="item" *ngFor="let i of ingredients"><b>{{ i.amount }}</b><span>{{ i.name }}</span></div>
+        <p class="plain" *ngIf="!ingredients.length">{{ recipe.ingredientText || 'None listed' }}</p>
+    </section>
+
+    <div class="main">
+        <section class="step" *ngIf="!weighChoices">
+            <ng-container *ngIf="steps.length">
+                <div class="count">Step {{ step + 1 }} of {{ steps.length }}</div>
+                <p #stepText [class.long]="steps[step].length > 190">{{ steps[step] }}</p>
+                <div class="turn" *ngIf="!asking">
+                    <button (click)="previous()" [disabled]="step === 0">Back</button>
+                    <button class="next" (click)="next()">{{ isLast ? 'Start over' : 'Next step' }}</button>
+                </div>
+            </ng-container>
+            <p *ngIf="!steps.length">This recipe has no steps written down.</p>
+        </section>
+
+        <section class="step" *ngIf="weighChoices">
+            <div class="count">What are you weighing?</div>
+            <div class="choices">
+                <button *ngFor="let choice of weighChoices" (click)="weigh.emit(choice)">
+                    <span>{{ choice.name }}</span><b>{{ weighAmount(choice.value) }}</b>
+                </button>
+                <button (click)="weigh.emit(null)"><span>Something else</span></button>
+            </div>
+            <div class="turn"><button (click)="closeWeigh.emit()">Cancel</button></div>
+        </section>
+
+        <ng-content></ng-content>
+    </div>
+</div>
+
+<nav *ngIf="!asking">
+    <button class="ask" (click)="action.emit('ask')"><mat-icon>mic</mat-icon>Ask</button>
+    <button (click)="action.emit('timers')"><mat-icon>timer</mat-icon>Timer</button>
+    <button (click)="action.emit('weigh')"><mat-icon>scale</mat-icon>Weigh</button>
+    <button (click)="action.emit('print')"><mat-icon>print</mat-icon>Print</button>
+    <button (click)="action.emit('leftovers')"><mat-icon>inventory_2</mat-icon>Leftovers</button>
+    <button (click)="action.emit('freeze')"><mat-icon>ac_unit</mat-icon>Freeze</button>
+</nav>

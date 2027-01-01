@@ -1,0 +1,65 @@
+import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
+import { MatIconModule } from '@angular/material/icon';
+import { EnvironmentService } from '../../services/environment.service';
+
+export type HomeTarget = 'cook' | 'food' | 'timers' | 'scale' | 'labels' | 'utilities' | 'ask';
+
+interface UseSoonItem { name: string; days: number; }
+
+/** The kiosk's home screen: colour blocks that can be told apart from across the room. */
+@Component({
+    selector: 'app-kiosk-home',
+    standalone: true,
+    imports: [CommonModule, MatIconModule],
+    templateUrl: './kiosk-home.component.html',
+    styleUrls: ['./kiosk-home.component.css']
+})
+export class KioskHomeComponent implements OnInit, OnDestroy {
+    /** Running timers, soonest first. */
+    @Input() timers: { name: string, remainingSeconds: number }[] = [];
+    @Input() clock = '';
+    @Input() online = true;
+    /** Something to say in place of the ask prompt, such as the result of a scan. */
+    @Input() message = '';
+    @Output() open = new EventEmitter<HomeTarget>();
+
+    useSoon: UseSoonItem[] = [];
+    showUseSoon = false;
+    private refresh: any;
+
+    constructor(private http: HttpClient, private env: EnvironmentService) { }
+
+    ngOnInit(): void {
+        this.loadUseSoon();
+        this.refresh = setInterval(() => this.loadUseSoon(), 10 * 60 * 1000);
+    }
+
+    ngOnDestroy(): void {
+        clearInterval(this.refresh);
+    }
+
+    private loadUseSoon(): void {
+        this.http.get<UseSoonItem[]>(`${this.env.apiUrl}/stock-items/use-soon`).subscribe({
+            next: items => {
+                this.useSoon = items;
+                if (!items.length) this.showUseSoon = false;
+            },
+            error: e => console.error('Failed to load food to use soon', e)
+        });
+    }
+
+    dayLabel(days: number): string {
+        if (days === 0) return 'Today';
+        if (days === 1) return 'Tomorrow';
+        return `${days} days`;
+    }
+
+    time(seconds: number): string {
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor(seconds / 60) % 60;
+        const s = String(seconds % 60).padStart(2, '0');
+        return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+    }
+}

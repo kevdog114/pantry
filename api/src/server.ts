@@ -114,7 +114,7 @@ io.on("connection", (socket) => {
 
     // The kiosk page saying which recipe is on its screen (null for none).
     socket.on("kiosk_screen", (data) => {
-        if (kioskId && pat) setScreen(kioskId, pat.userId, socket.id, data?.recipeId);
+        if (kioskId && pat) setScreen(kioskId, pat.userId, socket.id, data?.recipeId, data?.step);
     });
 
     socket.on("join_kiosk", (token) => {

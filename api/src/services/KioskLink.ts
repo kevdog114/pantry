@@ -13,6 +13,8 @@ interface Screen {
     userId: number;
     socketId: string;
     recipeId: number | null;
+    /** The step it shows, from 1. */
+    step: number | null;
     at: number;
 }
 
@@ -20,11 +22,12 @@ const screens = new Map<number, Screen>();
 const waiting = new Map<string, (data: any) => void>();
 let seq = 0;
 
-export function setScreen(kioskId: number, userId: number, socketId: string, recipeId: unknown): void {
+export function setScreen(kioskId: number, userId: number, socketId: string, recipeId: unknown, step?: unknown): void {
     const id = Number(recipeId);
     screens.set(kioskId, {
         kioskId, userId, socketId,
         recipeId: Number.isInteger(id) && id > 0 ? id : null,
+        step: Number.isInteger(step) ? step as number : null,
         at: Date.now(),
     });
 }
@@ -47,7 +50,8 @@ const NO_RECIPE = 'No recipe is open on the kitchen screen. If a question only m
 
 /** Describes what is on the kiosk's screen, for the system prompt. */
 export async function describeScreen(userId?: number): Promise<string> {
-    const recipeId = findScreen(userId)?.recipeId;
+    const screen = findScreen(userId);
+    const recipeId = screen?.recipeId;
     if (!recipeId) return NO_RECIPE;
     const recipe = await prisma.recipe.findUnique({
         where: { id: recipeId },
@@ -66,7 +70,10 @@ export async function describeScreen(userId?: number): Promise<string> {
         recipe.safeTemps.length > 0 && `Safe temperatures: ${JSON.stringify(recipe.safeTemps.map(({ id, recipeId: _r, ...t }: any) => t))}`,
     ].filter(Boolean).join('\n').slice(0, MAX_RECIPE_CHARS);
 
-    return `The kitchen screen is showing the recipe below. Unless the user names another dish, questions about ingredients, amounts, steps, times or temperatures are about it; answer from it without searching. You cannot tell which step they are on.\n${text}`;
+    const current = recipe.steps[(screen.step || 0) - 1];
+    // Quoted, as the conversation so far may be about an earlier step.
+    const onStep = current ? `The user is now on step ${screen.step}: "${current.instruction}" That is what "this step" means.` : '';
+    return `The kitchen screen is showing the recipe below. Unless the user names another dish, questions about ingredients, amounts, steps, times or temperatures are about it; answer from it without searching. ${onStep}\n${text}`;
 }
 
 /** Without this the model makes up for a failure with something nobody asked for, like printing. */
@@ -86,6 +93,20 @@ export async function showRecipe(io: any, userId: number | undefined, recipeId: 
         return { message: `"${recipe.name}" is now open on the kitchen screen.` };
     } catch {
         return { error: `The kitchen screen did not answer, so the recipe may not be open. ${JUST_SAY_SO}` };
+    }
+}
+
+/** Turn the recipe on the kiosk to another step. */
+export async function turnStep(io: any, userId: number | undefined, args: { step?: number, move?: string }): Promise<any> {
+    const screen = findScreen(userId);
+    const socket = screen && io?.sockets?.sockets?.get(screen.socketId);
+    if (!socket) return { error: `The kitchen screen is not connected. ${JUST_SAY_SO}` };
+    try {
+        const reply = await socket.timeout(5000).emitWithAck('recipe_step', { step: args.step, move: args.move });
+        if (!reply?.success) return { error: reply?.message || 'The kitchen screen could not do that.' };
+        return { step: reply.step, of: reply.of, text: reply.text, note: 'The screen has turned to this step. Read it out.' };
+    } catch {
+        return { error: `The kitchen screen did not answer. ${JUST_SAY_SO}` };
     }
 }
 

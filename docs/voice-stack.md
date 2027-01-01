@@ -281,7 +281,7 @@ themselves, and a retried turn could print or play something twice.
 Turns asked from the kiosk's Ask view or a voice satellite set `inKitchen`, which
 adds the recipe open on the kiosk (ingredients and steps) to the prompt. The
 kiosk page reports it with the `kiosk_screen` socket event; it is held in memory
-in `api/src/services/KioskLink.ts`, which also opens recipes (`open_recipe`) and
+in `api/src/services/KioskLink.ts`, which also opens recipes (`open_recipe`), turns their steps (`recipe_step`) and
 reads or zeroes the scale. Weights per cup are in `api/src/lib/kitchenUnits.ts`.
 
 ### 4. Verify you got the same performance

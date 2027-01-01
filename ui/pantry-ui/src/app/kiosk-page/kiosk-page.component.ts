@@ -28,6 +28,8 @@ import { Recipe, RecipeQuickAction } from '../types/recipe';
 
 import { SocketService } from '../services/socket.service';
 import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
+import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.component';
+import { KioskCookComponent, CookAction } from './kiosk-cook/kiosk-cook.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
 import { SettingsService } from '../settings/settings.service';
 import { HardwareService } from '../services/hardware.service';
@@ -52,14 +54,19 @@ import { toDateString } from '../services/calendar-date';
         FormsModule,
         MarkdownModule,
         MatProgressSpinnerModule,
-        KioskVoiceComponent
+        KioskVoiceComponent,
+        KioskHomeComponent,
+        KioskCookComponent
     ],
     templateUrl: './kiosk-page.component.html',
     styleUrls: ['./kiosk-page.component.css']
 })
 export class KioskPageComponent implements OnInit, OnDestroy {
     /** Drives the embedded assistant to start capturing when VOICE opens. */
-    voiceAutoListen: boolean = false;
+    /** The Ask panel is open over the recipe. */
+    askingInCook = false;
+    /** Which step of the recipe is showing, from 0. */
+    cookStep = 0;
     private voiceAnsweredAt = 0;
 
     // Status Section
@@ -207,6 +214,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             }
         });
 
+        // The assistant turning to another step of the recipe
+        this.socketService.on('recipe_step', (data, reply) => {
+            this.ngZone.run(() => reply?.(this.turnStepForAssistant(data)));
+        });
+
         // The assistant opening a recipe on this screen
         this.socketService.on('open_recipe', (data, reply) => {
             this.ngZone.run(() => reply?.(this.openRecipeForAssistant(data?.recipeId)));
@@ -214,7 +226,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         this.connectedSub = this.socketService.connected$.subscribe(connected => {
             this.isOnline = connected;
-            this.reportedRecipeId = undefined; // The server forgets it on disconnect
+            this.reportedScreen = undefined; // The server forgets it on disconnect
             if (connected) {
                 const kIdStr = localStorage.getItem('kiosk_id');
                 if (kIdStr) {
@@ -228,7 +240,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             this.ngZone.run(() => {
                 this.currentDate = new Date();
             });
-        }, 60000);
+        }, 5000);
 
         // Detect printer (reused logic)
         this.detectPrinterMedia();
@@ -332,6 +344,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.connectedSub?.unsubscribe();
         this.pendingOpen?.unsubscribe();
         this.socketService.removeListener('open_recipe');
+        this.socketService.removeListener('recipe_step');
         this.socketService.emit('kiosk_screen', { recipeId: null });
         this.stopAlarm();
     }
@@ -342,14 +355,28 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     private connectedSub: Subscription | null = null;
     private pendingOpen: Subscription | null = null;
     /** What the server was last told; undefined when it has to be told again. */
-    private reportedRecipeId: number | null | undefined;
+    private reportedScreen: string | undefined;
 
     /** Tell the server which recipe is open, so "how much butter?" can be about it. */
     private reportScreen() {
         const recipeId = this.selectedRecipe?.id ?? null;
-        if (!this.isOnline || recipeId === this.reportedRecipeId) return;
-        this.reportedRecipeId = recipeId;
-        this.socketService.emit('kiosk_screen', { recipeId });
+        const screen = { recipeId, step: recipeId ? this.cookStep + 1 : null };
+        if (!this.isOnline || JSON.stringify(screen) === this.reportedScreen) return;
+        this.reportedScreen = JSON.stringify(screen);
+        this.socketService.emit('kiosk_screen', screen);
+    }
+
+    /** "Next step", "go back", "step four". */
+    private turnStepForAssistant(data: any): any {
+        const steps = this.selectedRecipe?.steps || [];
+        if (!this.selectedRecipe) return { success: false, message: 'No recipe is open on the kitchen screen.' };
+        if (!steps.length) return { success: false, message: 'This recipe has no steps written down.' };
+        const to = data?.step ? data.step - 1 : this.cookStep + (data?.move === 'previous' ? -1 : 1);
+        if (!(to >= 0 && to < steps.length)) {
+            return { success: false, message: `The screen stays on step ${this.cookStep + 1}; the recipe has steps 1 to ${steps.length}.` };
+        }
+        this.cookStep = to;
+        return { success: true, step: to + 1, of: steps.length, text: steps[to].description };
     }
 
     /** Open a recipe as if its barcode had been scanned in Cook mode. */
@@ -362,12 +389,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         const open = () => {
             if (this.viewState === 'SCALE') this.closeScale();
-            this.voiceAutoListen = false;
             this.openCook();
             this.handleCookBarcode(`R-${recipeId}`);
         };
         this.pendingOpen?.unsubscribe();
-        if (this.viewState !== 'VOICE') {
+        if (!this.asking) {
             open();
             return { success: true };
         }
@@ -381,9 +407,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             spoke = spoke || speaking;
             const answered = this.voiceAnsweredAt > started;
             const done = spoke ? !speaking : answered && Date.now() - this.voiceAnsweredAt > 2500;
-            if (this.viewState === 'VOICE' && !done && Date.now() - started < 30000) return;
+            if (this.asking && !done && Date.now() - started < 30000) return;
             this.pendingOpen?.unsubscribe();
-            if (this.viewState === 'VOICE') open();
+            if (this.asking) open();
         });
         return { success: true };
     }
@@ -513,7 +539,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.status = 'Ready';
         this.statusSubtext = '';
         this.activeMode = 'NONE';
-        this.hardwareScanner.setCustomHandler(() => { });
+        this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
     }
 
     finishAction() {
@@ -577,7 +603,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     }
 
     async handleMainBarcode(barcode: string) {
-        if (!barcode) return;
+        // Only from the home screen, or while checking one item after another.
+        if (!barcode || (this.viewState !== 'MAIN' && this.activeMode !== 'CHECK_STATUS')) return;
         this.status = "Analyzing...";
 
         // HOME ASSISTANT SCAN — handled by backend MQTT, don't process locally
@@ -592,19 +619,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         // RECIPE SCAN
         if (barcode.toLowerCase().startsWith('r-')) {
-            const rId = barcode.substring(2);
-            try {
-                const recipe = await firstValueFrom(this.http.get<Recipe>(`${this.env.apiUrl}/recipes/${rId}`));
-                if (recipe) {
-                    this.selectedRecipe = recipe;
-                    this.openCook();
-                    return;
-                }
-            } catch (e) {
-                console.error("Failed to load recipe", e);
-                this.status = "Recipe Not Found";
-                this.showTempStatus("Recipe Not Found", "", 2000);
-            }
+            this.openCook();
+            await this.handleCookBarcode(barcode);
+            return;
         }
 
         // GENERIC / PRODUCT SCAN - Quick Check Status
@@ -1632,6 +1649,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             if (this.activeMode === 'RESTOCK' || this.activeMode === 'CONSUME' || this.activeMode === 'CHECK_STATUS') {
                 this.status = "Scan Barcode...";
                 this.statusSubtext = "";
+            } else if (this.viewState === 'MAIN') {
+                this.status = 'Ready';
+                this.statusSubtext = '';
             }
         }, duration);
     }
@@ -1653,7 +1673,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.status = 'Ready';
         this.statusSubtext = '';
         this.activeMode = 'NONE';
-        this.hardwareScanner.setCustomHandler(() => { });
+        this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
     }
 
     openPrintLabels() {
@@ -1891,47 +1911,79 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     // VOICE — the assistant as a kiosk view, so the kiosk shell is never left.
     openVoice() {
-        this.viewState = 'VOICE';
-        this.onVoiceState('idle');
-        this.voiceAutoListen = true;
-    }
-
-    /**
-     * Mirror the voice panel's real state in the kiosk status bar. It is the
-     * largest text on the display, so it must not claim to be listening while
-     * the microphone is closed.
-     */
-    onVoiceState(state: string) {
-        if (state === 'answer' || state === 'error') this.voiceAnsweredAt = Date.now();
-        switch (state) {
-            case 'listening':
-                this.status = 'Listening';
-                this.statusSubtext = 'Pause when you are done';
-                break;
-            case 'thinking':
-                this.status = 'Working';
-                this.statusSubtext = '';
-                break;
-            case 'answer':
-                this.status = 'Ask';
-                this.statusSubtext = 'Tap the microphone to ask again';
-                break;
-            case 'error':
-                this.status = 'Voice unavailable';
-                this.statusSubtext = '';
-                break;
-            default:
-                this.status = 'Ask';
-                this.statusSubtext = 'Press the microphone and speak';
+        if (this.viewState === 'COOK' && this.selectedRecipe) {
+            this.showScaleOptions = false;
+            this.askingInCook = true;
+        } else {
+            this.viewState = 'VOICE';
         }
     }
 
+    get asking(): boolean {
+        return this.viewState === 'VOICE' || (this.viewState === 'COOK' && this.askingInCook);
+    }
+
+    /** When the last answer arrived; opening a recipe waits for it to be spoken. */
+    onVoiceState(state: string) {
+        if (state === 'answer' || state === 'error') this.voiceAnsweredAt = Date.now();
+    }
+
     closeVoice() {
-        this.voiceAutoListen = false;
-        // Asked from a recipe: go back to it.
-        this.viewState = this.selectedRecipe ? 'COOK' : 'MAIN';
-        this.status = this.selectedRecipe ? this.selectedRecipe.title : 'Ready';
+        this.askingInCook = false;
+        if (this.viewState !== 'VOICE') return;
+        this.viewState = 'MAIN';
+        this.status = 'Ready';
         this.statusSubtext = '';
+    }
+
+    // HOME AND COOK — screens that draw everything themselves
+
+    /** No status row or footer: these views carry their own. */
+    get ownsScreen(): boolean {
+        return (this.viewState === 'MAIN' && this.activeMode === 'NONE')
+            || this.viewState === 'VOICE'
+            || (this.viewState === 'COOK' && !!this.selectedRecipe);
+    }
+
+    get clock(): string {
+        return this.currentDate.toLocaleTimeString('en-US', { timeZone: this.timezone, hour: 'numeric', minute: '2-digit' })
+            .replace(/\s?[AP]M$/, '');
+    }
+
+    /** What the home screen says when a scan there has a result. */
+    get homeMessage(): string {
+        return this.status === 'Ready' ? '' : [this.status, this.statusSubtext].filter(Boolean).join(': ');
+    }
+
+    openFromHome(target: HomeTarget) {
+        switch (target) {
+            case 'cook': return this.openCook();
+            case 'food': return this.openInventoryMenu();
+            case 'timers': return this.openTimers();
+            case 'scale': return this.openFreeScale();
+            case 'labels': return this.openLabels();
+            case 'utilities': return this.openUtilities();
+            case 'ask': return this.openVoice();
+        }
+    }
+
+    onCookAction(action: CookAction) {
+        if (action !== 'ask') this.askingInCook = false;
+        if (action !== 'weigh') this.showScaleOptions = false;
+        switch (action) {
+            case 'back': return this.closeCook();
+            case 'ask': return this.openVoice();
+            case 'timers': return this.openTimers();
+            case 'weigh': return this.recipeScaleActions.length ? this.scaleAction() : this.openFreeScale();
+            case 'print': return this.printRecipeReceipt();
+            case 'leftovers': return this.openLeftovers();
+            case 'freeze': return this.openPrep();
+        }
+    }
+
+    weighForRecipe(action: RecipeQuickAction | null) {
+        if (action) this.startQuickAction(action);
+        else this.openFreeScale();
     }
 
     get recipeTimerActions(): RecipeQuickAction[] {
@@ -2268,6 +2320,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     // COOK METHODS
     openCook() {
         this.viewState = 'COOK';
+        this.askingInCook = false;
+        this.showScaleOptions = false;
         this.status = 'Scan Recipe...';
         this.statusSubtext = '';
         this.selectedRecipe = null;
@@ -2297,7 +2351,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         // Clean timers
         // this.activeTimers.forEach(t => clearInterval(t.interval));
         // this.activeTimers = []; // DO NOT CLEAR - PERSIST GLOBALLY
-        this.hardwareScanner.setCustomHandler(() => { });
+        this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
         this.fetchTimers();
     }
 
@@ -2372,6 +2426,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     async selectInstruction(recipe: Recipe, mealPlanId?: number) {
         this.activeMealPlanId = mealPlanId || null;
         this.availableInstructions = [];
+        this.cookStep = 0;
         // Optimistically set partial data
         this.selectedRecipe = recipe;
         this.showRecipeDetails = false;
@@ -2605,6 +2660,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     get showTimerSidebar(): boolean {
         return this.sortedSidebarTimers.length > 0
+            && !this.ownsScreen // these show the timers themselves
             && this.viewState !== 'TIMERS'
             && this.viewState !== 'TIMER_KEYPAD';
     }

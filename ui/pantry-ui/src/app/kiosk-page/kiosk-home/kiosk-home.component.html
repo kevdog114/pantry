@@ -1,0 +1,50 @@
+<div class="tiles" *ngIf="!showUseSoon">
+    <button class="tile cook" (click)="open.emit('cook')">
+        <mat-icon>menu_book</mat-icon>
+        <span><b>Cook</b><small>Scan a recipe card, or ask for one</small></span>
+    </button>
+    <button class="tile food" (click)="open.emit('food')">
+        <mat-icon>inventory_2</mat-icon>
+        <span><b>Food</b><small>Add, use up, check</small></span>
+    </button>
+    <button class="tile timers" (click)="open.emit('timers')">
+        <mat-icon>timer</mat-icon>
+        <span *ngIf="!timers.length"><b>Timers</b><small>None running</small></span>
+        <span *ngIf="timers.length" class="running">
+            <b>{{ time(timers[0].remainingSeconds) }}</b>
+            <small>{{ timers[0].name || 'Timer' }}</small>
+            <small *ngIf="timers.length > 1">{{ timers[1].name || 'Timer' }} {{ time(timers[1].remainingSeconds) }}{{ timers.length > 2 ? ', +' + (timers.length - 2) + ' more' : '' }}</small>
+        </span>
+    </button>
+    <button class="tile scale" (click)="open.emit('scale')">
+        <mat-icon>scale</mat-icon>
+        <span><b>Scale</b><small>Weigh anything</small></span>
+    </button>
+    <button class="tile labels" (click)="open.emit('labels')">
+        <mat-icon>label</mat-icon>
+        <span><b>Labels</b><small>Print a label</small></span>
+    </button>
+</div>
+
+<section class="use-soon" *ngIf="showUseSoon">
+    <h1>Use soon</h1>
+    <ul>
+        <li *ngFor="let item of useSoon">
+            <span>{{ item.name }}</span>
+            <span class="day" [class.now]="item.days <= 1">{{ dayLabel(item.days) }}</span>
+        </li>
+    </ul>
+</section>
+
+<div class="bar">
+    <button class="ask" (click)="open.emit('ask')">
+        <mat-icon>mic</mat-icon>
+        <span>{{ message || 'Say “Alexa” or tap to ask' }}</span>
+    </button>
+    <span class="offline" *ngIf="!online"><mat-icon>cloud_off</mat-icon>Offline</span>
+    <button class="soon" *ngIf="useSoon.length" (click)="showUseSoon = !showUseSoon">
+        {{ showUseSoon ? 'Close' : useSoon.length + (useSoon.length === 1 ? ' thing' : ' things') + ' to use soon' }}
+    </button>
+    <button class="more" (click)="open.emit('utilities')" aria-label="Utilities"><mat-icon>settings</mat-icon></button>
+    <span class="clock">{{ clock }}</span>
+</div>

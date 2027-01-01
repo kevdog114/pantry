@@ -1,0 +1,162 @@
+/* Sizes are in units of a 1600x900 design (--u), so the layout is the same on
+   any 16:9 kiosk whatever its display scaling. */
+:host {
+    --u: calc(100vh / 900);
+    --ink: #16233a;
+    display: flex;
+    flex-direction: column;
+    gap: calc(8 * var(--u));
+    height: 100%;
+    background: #ffffff;
+    color: var(--ink);
+    font-family: Barlow, 'Arial Narrow', sans-serif;
+    font-weight: 600;
+}
+
+button {
+    border: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+mat-icon {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    font-size: calc(48 * var(--u));
+    line-height: 1;
+}
+
+.tiles {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: calc(8 * var(--u));
+}
+
+.tile {
+    min-width: 0;
+    padding: calc(36 * var(--u));
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.tile:active, .bar button:active { filter: brightness(0.9); }
+
+.tile mat-icon { font-size: calc(88 * var(--u)); }
+.tile > span { display: block; max-width: 100%; }
+
+.tile b {
+    display: block;
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-weight: 700;
+    font-size: calc(68 * var(--u));
+    line-height: 1;
+}
+
+.tile small {
+    display: block;
+    margin-top: calc(10 * var(--u));
+    font-size: calc(30 * var(--u));
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cook { grid-row: span 2; background: #ffd23f; }
+.cook mat-icon { font-size: calc(128 * var(--u)); }
+.cook b { font-size: calc(110 * var(--u)); }
+.food { background: #8fd3c1; }
+.timers { background: #ff9f80; }
+.scale { background: #b9cdf5; }
+.labels { background: #e3e7ee; }
+.running b { font-size: calc(104 * var(--u)); font-variant-numeric: tabular-nums; }
+
+.use-soon {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(40 * var(--u)) calc(56 * var(--u)) 0;
+}
+
+.use-soon h1 {
+    margin: 0 0 calc(20 * var(--u));
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-weight: 700;
+    font-size: calc(68 * var(--u));
+    line-height: 1;
+}
+
+.use-soon ul {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.use-soon li {
+    display: flex;
+    justify-content: space-between;
+    gap: calc(32 * var(--u));
+    padding: calc(18 * var(--u)) 0;
+    border-top: 2px solid #e3e7ee;
+    font-size: calc(36 * var(--u));
+    line-height: 1.2;
+}
+
+.day { white-space: nowrap; }
+.day.now { color: #b3261e; }
+
+.bar {
+    flex: none;
+    height: calc(132 * var(--u));
+    display: flex;
+    align-items: stretch;
+    background: var(--ink);
+    color: #ffffff;
+}
+
+.bar button { background: var(--ink); }
+
+.ask {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: calc(24 * var(--u));
+    padding: 0 calc(36 * var(--u));
+    font-size: calc(36 * var(--u));
+}
+
+.ask span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask mat-icon { font-size: calc(56 * var(--u)); }
+.soon { padding: 0 calc(32 * var(--u)); color: #ffd23f; font-size: calc(32 * var(--u)); white-space: nowrap; }
+.more { padding: 0 calc(28 * var(--u)); display: flex; align-items: center; }
+
+.offline {
+    display: flex;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    padding: 0 calc(24 * var(--u));
+    color: #ffb4a0;
+    font-size: calc(32 * var(--u));
+}
+
+.clock {
+    display: flex;
+    align-items: center;
+    padding: 0 calc(40 * var(--u)) 0 calc(20 * var(--u));
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-weight: 700;
+    font-size: calc(72 * var(--u));
+}

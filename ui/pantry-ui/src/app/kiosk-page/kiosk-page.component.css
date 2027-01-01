@@ -1196,39 +1196,6 @@
     background: rgba(255, 255, 255, 0.12);
 }
 
-/* Recipe Active View */
-.recipe-active-view {
-    display: flex;
-    gap: 16px;
-    flex: 1;
-    overflow: hidden;
-    margin-top: 8px;
-}
-
-.recipe-content {
-    flex: 1;
-    background: var(--k-surface);
-    border: 1px solid var(--k-border);
-    border-radius: var(--k-radius-lg);
-    padding: 24px;
-    overflow-y: auto;
-}
-
-.recipe-sidebar {
-    width: 250px;
-    /* Reduced slightly to give more room to content */
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    overflow-y: auto;
-}
-
-.recipe-sidebar .k-btn {
-    height: 100px;
-    /* Force minimum height */
-    flex-shrink: 0;
-}
-
 /* Consistent Back / Icon Buttons */
 .k-icon-btn {
     width: 72px;
@@ -2231,70 +2198,17 @@
     background: var(--k-warn);
     color: white;
 }
-/* Voice ("ASK") tile — matches the existing k-btn variants, in violet so it
-   reads as distinct from the inventory/cook actions around it. */
-/* The main menu is a hardcoded 2x3 that fills the height; adding a seventh
-   tile would spill into an implicit, squeezed 4th row. Give voice its own
-   auto-height row at the top spanning both columns, and leave the six
-   existing tiles as 1fr each. */
-.grid-menu.compact.has-voice {
-    grid-template-rows: auto repeat(3, 1fr);
+/* Views that draw the whole screen themselves, without the status row and footer. */
+.action-section.bare {
+    padding: 0;
 }
 
-.grid-menu.compact.has-voice .k-btn.voice {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    gap: 18px;
-    min-height: 92px;
-}
-
-.k-btn.voice {
-    background: linear-gradient(135deg, rgba(124, 77, 255, 0.14) 0%, rgba(124, 77, 255, 0.05) 100%);
-    border-color: rgba(124, 77, 255, 0.35);
-}
-
-.k-btn.voice mat-icon {
-    color: #b388ff;
-    /* Slow breathe so it is discoverable as the voice affordance without
-       competing with the status area for attention. */
-    animation: k-voice-breathe 3s ease-in-out infinite;
-}
-
-@keyframes k-voice-breathe {
-    0%, 100% { transform: scale(1); opacity: 0.9; }
-    50%      { transform: scale(1.08); opacity: 1; }
-}
-
-/* VOICE view — the embedded assistant fills whatever the kiosk shell leaves
-   below the back row, so the chat scrolls internally and the kiosk frame,
-   status bar and back button stay fixed. */
-.voice-layout {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
+.ask-full {
     height: 100%;
 }
 
-.voice-chat-host {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.voice-chat-host app-gemini-chat {
-    display: block;
-    height: 100%;
-}
-
-/* ASK's back control, pinned to the left of the header row so the centred
-   title is unaffected. Only rendered for the VOICE view. */
-.status-back {
-    position: absolute;
-    left: 16px;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 2;
+/* Over the lower part of the step, which stays readable above it. */
+.ask-panel {
+    flex: 0 1 auto;
+    max-height: 72%;
 }

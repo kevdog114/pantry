@@ -1,78 +1,51 @@
 <div class="kv-root" [attr.data-state]="state">
+    <div class="kv-body">
+        <!-- What it heard. Held on screen through the answer so the reply can be
+             checked against the request — the usual failure is a mis-transcription,
+             not a wrong answer. -->
+        <p class="kv-transcript" *ngIf="transcript">“{{ transcript }}”</p>
 
-    <!-- What it heard. Held on screen through the answer so the reply can be
-         checked against the request — the usual failure is a mis-transcription,
-         not a wrong answer. -->
-    <div class="kv-heard" *ngIf="transcript">
-        <span class="kv-label">You said</span>
-        <p class="kv-transcript">{{ transcript }}</p>
-    </div>
-
-    <!-- Prompt only while there is nothing else to show. -->
-    <div class="kv-hint" *ngIf="state === 'idle' && !transcript">
-        <p class="kv-hint-title">Press and speak</p>
-        <ul class="kv-examples">
-            <li>“Add olive oil to the shopping list”</li>
-            <li>“Start a timer for twelve minutes”</li>
-            <li>“Play something upbeat in the kitchen”</li>
-            <li>“What's expiring soon?”</li>
-        </ul>
-    </div>
-
-    <!-- Listening: a real input-level meter, not a decorative animation. If
-         this stays flat the microphone is the problem, not the recogniser. -->
-    <div class="kv-meter-wrap" *ngIf="state === 'listening'">
-        <div class="kv-status-line">
-            <span class="kv-bars"><i></i><i></i><i></i><i></i><i></i></span>
-            <span>Listening — pause when you're done</span>
+        <!-- Prompt only while there is nothing else to show. -->
+        <div *ngIf="state === 'idle' && !transcript">
+            <p class="kv-big">What would you like to know?</p>
+            <p class="kv-examples">{{ examples }}</p>
         </div>
-        <div class="kv-meter" [class.silent]="level === 0">
-            <div class="kv-meter-fill" [style.width.%]="level"></div>
+
+        <!-- Listening: a real input-level meter, not a decorative animation. If
+             this stays flat the microphone is the problem, not the recogniser. -->
+        <div *ngIf="state === 'listening'">
+            <p class="kv-big">Listening…</p>
+            <div class="kv-meter" [class.silent]="level === 0">
+                <div class="kv-meter-fill" [style.width.%]="level"></div>
+            </div>
+            <p class="kv-examples">{{ level === 0 ? 'No sound from the microphone' : 'Pause when you are done' }}</p>
         </div>
-        <span class="kv-meter-hint" *ngIf="level === 0">No input detected — check the microphone</span>
+
+        <!-- Working, with the tools named so the wait is explained. -->
+        <p class="kv-big kv-wait" *ngIf="state === 'transcribing' || state === 'thinking'">
+            <span class="kv-spinner"></span>
+            {{ state === 'thinking' && activity.length ? activity[activity.length - 1] : 'One moment…' }}
+        </p>
+
+        <markdown class="kv-big" *ngIf="state === 'answer' && answer" [data]="answer"></markdown>
+
+        <p class="kv-big kv-error" *ngIf="state === 'error'">{{ errorText }}</p>
     </div>
 
-    <!-- Capture stopped, Whisper still decoding. -->
-    <div class="kv-status-line" *ngIf="state === 'transcribing'">
-        <span class="kv-spinner"></span>
-        <span>Transcribing…</span>
+    <div class="kv-actions">
+        <button class="kv-mic" type="button" (click)="toggle()" [class.listening]="isListening"
+            [disabled]="state === 'thinking' || state === 'transcribing'">
+            <mat-icon>{{ isListening ? 'stop' : 'mic' }}</mat-icon>
+            <span>{{ isListening ? 'Stop' : (transcript || state === 'error' ? 'Ask something else' : 'Ask') }}</span>
+        </button>
+
+        <!-- Read the answer aloud, or just show it. Also the stop control while
+             something is being spoken. -->
+        <button type="button" (click)="toggleSpeak()" [class.playing]="speaking" [attr.aria-pressed]="speak">
+            <mat-icon>{{ speak ? 'volume_up' : 'volume_off' }}</mat-icon>
+            <span>{{ speaking ? 'Stop talking' : (speak ? 'Speaks' : 'Silent') }}</span>
+        </button>
+
+        <button type="button" (click)="closed.emit()">Close</button>
     </div>
-
-    <!-- Working, with the tools named so the wait is explained. -->
-    <div class="kv-status-line" *ngIf="state === 'thinking'">
-        <span class="kv-spinner"></span>
-        <span>{{ activity.length ? activity[activity.length - 1] : 'Thinking…' }}</span>
-    </div>
-
-    <!-- The answer. -->
-    <div class="kv-answer" *ngIf="state === 'answer' && answer">
-        <markdown class="kv-answer-text" [data]="answer"></markdown>
-    </div>
-
-    <div class="kv-error" *ngIf="state === 'error'">
-        <mat-icon>error_outline</mat-icon>
-        <span>{{ errorText }}</span>
-    </div>
-
-    <!-- The single control. -->
-    <button class="kv-mic" type="button" (click)="toggle()" [disabled]="state === 'thinking' || state === 'transcribing'"
-        [class.listening]="isListening" [class.thinking]="state === 'thinking'"
-        [attr.aria-label]="isListening ? 'Stop listening' : 'Press and speak'">
-        <mat-icon>{{ isListening ? 'stop' : 'mic' }}</mat-icon>
-    </button>
-
-    <p class="kv-mic-caption">
-        {{ isListening ? 'Tap to stop' : (state === 'transcribing' ? 'Transcribing…' : (state === 'thinking' ? 'Working…' : 'Tap to speak')) }}
-    </p>
-
-    <!-- Read the answer aloud, or just show it. Kept clear of the microphone so
-         it cannot be hit while reaching for the big target, and it doubles as
-         the stop control while something is being spoken. -->
-    <button class="kv-speak-toggle" type="button" (click)="toggleSpeak()"
-        [class.on]="speak" [class.playing]="speaking"
-        [attr.aria-pressed]="speak"
-        [attr.aria-label]="speak ? 'Spoken replies on — tap for text only' : 'Text replies only — tap to hear answers'">
-        <mat-icon>{{ speaking ? 'graphic_eq' : (speak ? 'volume_up' : 'volume_off') }}</mat-icon>
-        <span>{{ speaking ? 'Speaking' : (speak ? 'Speaks answers' : 'Text only') }}</span>
-    </button>
 </div>

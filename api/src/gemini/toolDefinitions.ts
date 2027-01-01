@@ -570,6 +570,17 @@ export const kitchenToolDefinitions = [
         }
     },
     {
+        name: "turnRecipeStep",
+        description: "Turn the recipe on the kitchen screen to another step, for 'next step', 'what's next', 'go back a step' or 'go to step four'. Not for questions about the recipe.",
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                move: { type: SchemaType.STRING, description: "'next' or 'previous'" },
+                step: { type: SchemaType.INTEGER, description: "A step number to go to, instead of move" }
+            }
+        }
+    },
+    {
         name: "getScaleWeight",
         description: "Read what the kitchen scale shows right now, in grams and ounces. Only for questions about the scale, or whether what is being weighed is enough; it does not know how much a recipe needs. Read it again each time, as an earlier reading is out of date.",
         parameters: { type: SchemaType.OBJECT, properties: {} }

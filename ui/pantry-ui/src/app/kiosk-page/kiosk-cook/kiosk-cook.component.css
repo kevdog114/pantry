@@ -1,0 +1,205 @@
+/* Sizes are in units of a 1600x900 design (--u), so the layout is the same on
+   any 16:9 kiosk whatever its display scaling. */
+:host {
+    --u: calc(100vh / 900);
+    --ground: #14201c;
+    --panel: #1e2e28;
+    --line: #33463e;
+    --chalk: #f3f5ee;
+    --dim: #a9bab1;
+    --butter: #f5c84c;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--ground);
+    color: var(--chalk);
+    font-family: Barlow, 'Arial Narrow', sans-serif;
+    font-weight: 500;
+}
+
+button {
+    border: 0;
+    border-radius: calc(14 * var(--u));
+    background: var(--panel);
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button:active { filter: brightness(1.25); }
+button:disabled { opacity: 0.4; }
+
+mat-icon {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    font-size: calc(42 * var(--u));
+    line-height: 1;
+}
+
+header {
+    flex: none;
+    height: calc(112 * var(--u));
+    display: flex;
+    align-items: center;
+    gap: calc(28 * var(--u));
+    padding: 0 calc(40 * var(--u));
+    background: var(--panel);
+}
+
+.back {
+    flex: none;
+    width: calc(76 * var(--u));
+    height: calc(76 * var(--u));
+    display: grid;
+    place-items: center;
+    background: var(--line);
+}
+
+h1 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-weight: 700;
+    font-size: calc(54 * var(--u));
+    line-height: 1.15;
+}
+
+.timer {
+    flex: none;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: calc(16 * var(--u));
+    color: var(--butter);
+    font-size: calc(30 * var(--u));
+}
+
+.timer span { max-width: calc(240 * var(--u)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.timer b {
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-size: calc(60 * var(--u));
+    font-variant-numeric: tabular-nums;
+}
+
+.timer.ending { color: #ff8a6b; }
+
+.body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: calc(540 * var(--u)) minmax(0, 1fr);
+}
+
+.ingredients {
+    padding: calc(28 * var(--u)) calc(40 * var(--u));
+    border-right: 2px solid var(--line);
+    overflow-y: auto;
+}
+
+h2 {
+    margin: 0 0 calc(14 * var(--u));
+    font-size: calc(32 * var(--u));
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.item {
+    display: grid;
+    grid-template-columns: calc(124 * var(--u)) minmax(0, 1fr);
+    gap: calc(18 * var(--u));
+    padding: calc(15 * var(--u)) 0;
+    border-top: 2px solid var(--line);
+    font-size: calc(31 * var(--u));
+    line-height: 1.2;
+}
+
+.item b { color: var(--butter); font-weight: 700; }
+.many .item { padding: calc(9 * var(--u)) 0; font-size: calc(26 * var(--u)); }
+.plain { margin: 0; white-space: pre-line; font-size: calc(28 * var(--u)); line-height: 1.4; }
+
+.main {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.step {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(28 * var(--u)) calc(48 * var(--u)) calc(32 * var(--u));
+}
+
+.count {
+    flex: none;
+    color: var(--dim);
+    font-size: calc(32 * var(--u));
+    font-weight: 600;
+}
+
+.step p {
+    flex: 1;
+    min-height: 0;
+    margin: calc(18 * var(--u)) 0;
+    overflow-y: auto;
+    font-size: calc(58 * var(--u));
+    font-weight: 600;
+    line-height: 1.18;
+    text-wrap: pretty;
+}
+
+.step p.long { font-size: calc(42 * var(--u)); line-height: 1.25; }
+
+.turn {
+    flex: none;
+    display: grid;
+    grid-template-columns: 1fr 1.6fr;
+    gap: calc(18 * var(--u));
+}
+
+.turn button { height: calc(124 * var(--u)); font-size: calc(42 * var(--u)); }
+.turn .next { background: var(--chalk); color: var(--ground); font-weight: 700; }
+.turn .next:active { filter: brightness(0.85); }
+
+.choices {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-rows: minmax(calc(150 * var(--u)), auto);
+    align-content: start;
+    gap: calc(18 * var(--u));
+    margin: calc(20 * var(--u)) 0;
+    overflow-y: auto;
+}
+
+.choices button { padding: calc(20 * var(--u)); font-size: calc(34 * var(--u)); }
+.choices span, .choices b { display: block; }
+.choices b { color: var(--butter); font-size: calc(42 * var(--u)); }
+
+nav {
+    flex: none;
+    height: calc(108 * var(--u));
+    display: grid;
+    grid-template-columns: 1.3fr repeat(5, 1fr);
+    gap: calc(4 * var(--u));
+}
+
+nav button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(16 * var(--u));
+    border-radius: 0;
+    font-size: calc(32 * var(--u));
+}
+
+nav .ask { background: var(--line); }

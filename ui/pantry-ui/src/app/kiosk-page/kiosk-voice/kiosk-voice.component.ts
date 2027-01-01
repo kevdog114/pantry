@@ -1,4 +1,4 @@
-import { Component, EventEmitter, OnDestroy, OnInit, Output, ChangeDetectorRef } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { MarkdownModule } from 'ngx-markdown';
@@ -16,7 +16,7 @@ type VoiceState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'answer' 
  * one big target, what it heard, and the answer. History lives in Smart Chat.
  *
  * The cycle is press -> speak -> silence stops capture -> answer, so the only
- * interaction is the initial press.
+ * interaction is the initial press. Shown over a recipe, or on its own.
  */
 @Component({
     selector: 'app-kiosk-voice',
@@ -28,6 +28,10 @@ type VoiceState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'answer' 
 export class KioskVoiceComponent implements OnInit, OnDestroy {
     /** So the kiosk status bar can report what is really happening. */
     @Output() stateChange = new EventEmitter<VoiceState>();
+    @Output() closed = new EventEmitter<void>();
+    /** Start listening at once: the tap that opened the panel was the press. */
+    @Input() autoListen = false;
+    @Input() examples = '';
 
     private _state: VoiceState = 'idle';
     get state(): VoiceState { return this._state; }
@@ -79,9 +83,14 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
                 this.cd.detectChanges();
             })
         );
+        // After this pass, as it changes what the panel and its host show.
+        if (this.autoListen) setTimeout(() => { if (!this.destroyed) void this.toggle(); });
     }
 
+    private destroyed = false;
+
     ngOnDestroy(): void {
+        this.destroyed = true;
         this.voice.stop();
         this.playback.stop();
         this.streamSub?.unsubscribe();
@@ -96,6 +105,7 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
         if (this.state === 'listening') { this.voice.stop(); return; }
         if (this.state === 'thinking') return;
 
+        this.playback.stop(); // or the microphone hears the last reply
         this.transcript = '';
         this.answer = '';
         this.errorText = '';
@@ -172,11 +182,11 @@ export class KioskVoiceComponent implements OnInit, OnDestroy {
     /**
      * Turn spoken replies on or off.
      *
-     * Toggling off mid-answer stops playback immediately — the usual reason to
-     * reach for it is that the thing is talking and you want it to stop.
+     * While it is talking this only stops that reply; the next one is spoken.
      */
     toggleSpeak(): void {
-        this.playback.toggle();
+        if (this.speaking) this.playback.stop();
+        else this.playback.toggle();
         this.cd.detectChanges();
     }
 

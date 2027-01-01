@@ -6,7 +6,7 @@
 import prisma from '../lib/prisma';
 import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate } from '../lib/dates';
 import { isAudioTool, callAudioTool } from '../ai/mcp/homeAudio';
-import { readScale, showRecipe, zeroScale } from '../services/KioskLink';
+import { readScale, showRecipe, turnStep, zeroScale } from '../services/KioskLink';
 import { convertKitchen } from '../lib/kitchenUnits';
 import { WeatherService } from '../services/WeatherService';
 import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById } from "../controllers/labelPrinterController";
@@ -98,6 +98,9 @@ async function runToolHandler(
 
             case "showRecipeOnKiosk":
                 return await showRecipe(context.io, context.userId, Number(args.recipeId));
+
+            case "turnRecipeStep":
+                return await turnStep(context.io, context.userId, args);
 
             case "getScaleWeight":
                 return await readScale(context.io, context.userId);
