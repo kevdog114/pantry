@@ -1,5 +1,6 @@
 <div class="kv-root" [attr.data-state]="state">
     <div class="kv-body">
+        <img *ngIf="photo" class="kv-photo" [src]="photo.url" alt="Your photo">
         <!-- What it heard. Held on screen through the answer so the reply can be
              checked against the request — the usual failure is a mis-transcription,
              not a wrong answer. -->
@@ -18,7 +19,7 @@
             <div class="kv-meter" [class.silent]="level === 0">
                 <div class="kv-meter-fill" [style.width.%]="level"></div>
             </div>
-            <p class="kv-examples">{{ level === 0 ? 'No sound from the microphone' : 'Pause when you are done' }}</p>
+            <p class="kv-examples">{{ level === 0 ? 'No sound from the microphone' : photo?.id ? 'What would you like to know about it?' : 'Pause when you are done' }}</p>
         </div>
 
         <!-- Working, with the tools named so the wait is explained. -->
@@ -37,6 +38,10 @@
             [disabled]="state === 'thinking' || state === 'transcribing'">
             <mat-icon>{{ isListening ? 'stop' : 'mic' }}</mat-icon>
             <span>{{ isListening ? 'Stop' : (transcript || state === 'error' ? 'Ask something else' : 'Ask') }}</span>
+        </button>
+
+        <button type="button" (click)="askForPhoto()" [disabled]="state === 'thinking' || state === 'transcribing'">
+            <mat-icon>photo_camera</mat-icon><span>{{ photo ? 'New photo' : 'Photo' }}</span>
         </button>
 
         <!-- Read the answer aloud, or just show it. Also the stop control while

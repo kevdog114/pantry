@@ -6,6 +6,7 @@ import { Request, Response } from "express";
 import prisma from '../lib/prisma';
 import { describeToday } from '../lib/dates';
 import { describeScreen } from '../services/KioskLink';
+import { takePhoto, textInPhotos } from '../services/PhotoRequests';
 import { UploadedFile } from "express-fileupload";
 import * as fs from "fs";
 import * as path from "path";
@@ -741,7 +742,7 @@ async function buildSystemInstruction(additionalContext?: string, spoken?: boole
     **Core Rules:**
     1. **Response Format:** ALWAYS return a JSON object with a root 'items' array. Items can be type 'chat' (content string) or 'recipe' (structured object).
     2. **Printing:** Print only when the user asks for it; saving or extracting a recipe is not a request to print. To print a saved recipe, call 'printReceipt' once with its 'recipeId': that prints the full ingredients and steps, so do not retype them or print them separately. Confirm with "Sent [title] to printer." For a **label** (sticker), use the label printer instead: 'printProductLabel' for a product or stock entry, 'printRecipeLabel' for a recipe or leftovers. Look up the ID first if you don't have it.
-    3. **Stock & Cooking Instructions:** Use provided tools. For package images, use 'createCookingInstruction' for each method (e.g., Microwave, Oven).
+    3. **Stock & Cooking Instructions:** Use provided tools. When asked to save the instructions on a package, or when a package image comes without a question, use 'createCookingInstruction' for each method (e.g., Microwave, Oven). A question about a package image only gets an answer.
     4. **Quantities:** Respect 'trackCountBy' in inventory context. If 'weight', use weight; if 'quantity', use count.
 
     **CRITICAL - Use Tools for Context:**
@@ -1020,6 +1021,14 @@ async function fileToGenerativePart(filePath: string, mimeType: string) {
       mimeType
     },
   };
+}
+
+/** Ask the chat model about a photo and get JSON back. */
+export async function lookAtPhoto(filePath: string, prompt: string): Promise<any> {
+  const result = await ai.generateContent(await getModelName("gemini_chat_model"), [
+    { role: "user", parts: [{ text: prompt }, await fileToGenerativePart(filePath, 'image/jpeg')] }
+  ], { ...geminiConfig, temperature: 0, responseMimeType: "application/json" });
+  return JSON.parse(cleanJson(result.text));
 }
 
 /**
@@ -1810,9 +1819,11 @@ export const postStream = async (req: Request, res: Response) => {
   };
 
   try {
+    const userId = (req as any).userId || (req.user as any)?.id;
     await runChatTurn({
       ...req.body,
-      userId: (req as any).userId || (req.user as any)?.id,
+      photo: req.body?.photoRequestId ? takePhoto(userId, req.body.photoRequestId) : undefined,
+      userId,
       io: req.app.get("io"),
     }, sendEvent);
   } finally {
@@ -1831,6 +1842,8 @@ export interface ChatTurnInput {
   responseMode?: 'text' | 'spoken';
   /** Asked in the kitchen, so the recipe on the kiosk's screen is relevant. */
   inKitchen?: boolean;
+  /** A photo in the upload folder to look at. Never taken from a request as it is. */
+  photo?: string;
   userId?: number;
   io?: any;
 }
@@ -1860,7 +1873,7 @@ export async function runChatTurn(
     if (sessionId) sessionId = parseInt(sessionId as string, 10);
 
     // --- LOCAL INTENT PROCESSING ---
-    const intentResult = await processLocalIntent(prompt, sessionId as number | undefined, entityType, entityId);
+    const intentResult = input.photo ? null : await processLocalIntent(prompt, sessionId as number | undefined, entityType, entityId);
     if (intentResult) {
       sendEvent('session', { sessionId: intentResult.sessionId });
       sendEvent('chunk', { text: intentResult.responseText });
@@ -1869,9 +1882,21 @@ export async function runChatTurn(
     }
 
     // --- SESSION + HISTORY ---
-    const session = await prepareSession(sessionId as number | undefined, prompt, entityType, entityId);
+    // Checked before the message is saved as well as below: a photo waits for the
+    // turn that asked for it, and would otherwise be saved once per try.
+    if (input.photo && sessionId && activeStreamTurns.has(sessionId as number)) {
+      sendEvent('error', { message: 'Still working on your previous message — one moment.' });
+      return;
+    }
+    const session = await prepareSession(sessionId as number | undefined, prompt, entityType, entityId, input.photo);
     sessionId = session.sessionId;
-    const history = session.history;
+    // "Look at this" is about now. The model would otherwise judge an earlier
+    // photo again, of a pancake that has been turned since.
+    const lookAgain = !input.photo && !!input.inKitchen && /\b(look at|take a look|have a look|can you see)\b/i.test(prompt || '');
+    const history: Content[] = !lookAgain ? session.history : session.history.map((c: any) => ({
+      ...c, parts: c.parts.map((p: any) => p.inlineData ? { text: '(an earlier photo, out of date now)' } : p)
+    }));
+    const photoParts = input.photo ? [await fileToGenerativePart(path.join(UPLOAD_DIR, input.photo), 'image/jpeg')] : [];
 
     // One turn at a time per session.
     //
@@ -1891,8 +1916,18 @@ export async function runChatTurn(
     sendEvent('session', { sessionId });
 
     // --- MODEL + ROUTING ---
-    const systemInstruction = await buildSystemInstruction(additionalContext, spoken);
-    const streamTools = getAllToolDefinitions();
+    const aboutPhotos = input.photo
+      ? 'The photo in the last message was just taken by the user for this question. Look at it and answer from it. Do not save, add or change anything because of what is in it, unless the user asked for that.'
+      : lookAgain ? 'The user wants you to look at something as it is right now. You cannot see it yet: call askForPhoto.'
+        : '';
+    const textInPhoto = lookAgain ? '' : textInPhotos(sessionId as number, input.photo);
+    const extra = [additionalContext, aboutPhotos, textInPhoto].filter(Boolean).join('\n');
+    const systemInstruction = await buildSystemInstruction(extra || undefined, spoken);
+    // With a photo in hand it must answer, not ask for the next one.
+    const streamTools: any[] = input.photo
+      ? getAllToolDefinitions().map((group: any) => group.functionDeclarations
+        ? { ...group, functionDeclarations: group.functionDeclarations.filter((t: any) => t.name !== 'askForPhoto') } : group)
+      : getAllToolDefinitions();
     const toolDisplayNames = sharedToolDisplayNames;
     const { isGeminiDebug, isDbLogging } = await getDebugSettings();
 
@@ -1910,7 +1945,7 @@ export async function runChatTurn(
     if (modelSetting === AUTO_MODEL && isGeminiProvider()) {
       const preliminaryContents: Content[] = [
         ...history,
-        { role: "user", parts: [{ text: prompt }] }
+        { role: "user", parts: [{ text: prompt }, ...photoParts] }
       ];
 
       const { streamResult, finalModelName: routedModelName } = await routeAndExecute(
@@ -1926,7 +1961,7 @@ export async function runChatTurn(
       finalModelName = getDefaultModel();
       console.log(`[Stream] Auto-routing disabled for non-Gemini provider, using: ${finalModelName}`);
     } else {
-      const cached = await getCachedModel("gemini_chat_model", additionalContext, spoken);
+      const cached = await getCachedModel("gemini_chat_model", extra || undefined, spoken);
       finalModelName = cached.modelName;
       usingCache = cached.usingCache;
       cacheName = cached.cacheName;
@@ -1940,7 +1975,7 @@ export async function runChatTurn(
       ? systemInstruction : "You are a helpful assistant.";
     const contents: Content[] = [
       ...history,
-      { role: "user", parts: [{ text: prompt }] },
+      { role: "user", parts: [{ text: prompt }, ...photoParts] },
     ];
 
     // --- TOOL CONTEXT ---

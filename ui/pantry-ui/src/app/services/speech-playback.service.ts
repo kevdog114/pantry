@@ -59,9 +59,10 @@ export class SpeechPlaybackService {
      * Call this from a user gesture (the push-to-talk press) — browsers block
      * autoplay otherwise.
      */
-    async speak(text: string): Promise<void> {
+    /** `always`: someone asked out loud, so the switch for the Ask screen doesn't count. */
+    async speak(text: string, always = false): Promise<void> {
         const trimmed = (text || '').trim();
-        if (!this._enabled.value || !trimmed) return;
+        if (!(always || this._enabled.value) || !trimmed) return;
 
         this.stop();
         const turn = this.turn;

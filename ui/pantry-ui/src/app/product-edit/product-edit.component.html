@@ -218,6 +218,9 @@
                         <div class="image-card" *ngFor="let file of product.files" (click)="openImage(file)">
                             <img [src]="GetFileDownloadUrl(file)" [alt]="file.filename">
                             <div class="image-actions" (click)="$event.stopPropagation()">
+                                <button *ngIf="product.id && file !== product.files[0]" mat-icon-button class="text-white" (click)="makeMain(file)" matTooltip="Show this one first">
+                                    <mat-icon>star</mat-icon>
+                                </button>
                                 <a [href]="GetFileDownloadUrl(file)" target="_blank" mat-icon-button class="text-white">
                                     <mat-icon>download</mat-icon>
                                 </a>

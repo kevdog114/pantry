@@ -15,6 +15,7 @@ export interface Entry {
     expirationDate: string | null;
     dates: Record<Place, string>;
     needsDetails: boolean;
+    hasPhoto: boolean;
     shoppingItemId: number | null;
 }
 

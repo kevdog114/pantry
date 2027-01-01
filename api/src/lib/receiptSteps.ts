@@ -14,7 +14,7 @@ export interface ReceiptStep {
 const UNICODE_FRACTIONS = /[¼-¾⅐-⅞]/g;
 
 /** Every number in the text as a value, so "1½", "1 1/2" and "1.5" match. */
-function numbersIn(text: string): number[] {
+export function numbersIn(text: string): number[] {
     const plain = text
         // "½".normalize('NFKD') is "1⁄2", with a fraction slash.
         .replace(UNICODE_FRACTIONS, f => ` ${f.normalize('NFKD').replace('⁄', '/')}`)

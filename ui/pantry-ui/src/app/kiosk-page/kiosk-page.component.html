@@ -35,7 +35,7 @@
     <!-- VOICE, when not asked from a recipe -->
     <app-kiosk-voice *ngIf="viewState === 'VOICE'" class="ask-full" [autoListen]="true"
         examples="Add something to the shopping list, open a recipe, start a timer, play music."
-        (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
+        (stateChange)="onVoiceState($event)" (closed)="closeVoice()" (wantPhoto)="photoWish = { kind: 'question', sessionId: $event }"></app-kiosk-voice>
 
     <!-- FOOD -->
     <section *ngIf="viewState === 'INVENTORY_MENU' && activeMode === 'NONE'" class="screen mint">
@@ -61,7 +61,7 @@
 
     <!-- PUTTING GROCERIES AWAY -->
     <app-kiosk-groceries *ngIf="activeMode === 'RESTOCK'" [scale]="this" (closed)="finishAction()" (ask)="openPanel($event)"
-        (sound)="onGrocerySound($event)">
+        (sound)="onGrocerySound($event)" (photo)="photoWish = { kind: 'product', productId: $event }">
         <ng-container *ngTemplateOutlet="running"></ng-container>
     </app-kiosk-groceries>
 
@@ -104,7 +104,10 @@
             </div>
         </div>
         <div *ngIf="checkStatusProduct" class="body check last">
-            <h2 class="name" [ngClass]="nameSize(checkStatusProduct.title)">{{ checkStatusProduct.title }}</h2>
+            <div class="titled">
+                <h2 class="name" [ngClass]="nameSize(checkStatusProduct.title)">{{ checkStatusProduct.title }}</h2>
+                <img *ngIf="checkPicture" [src]="checkPicture" alt="">
+            </div>
             <div class="facts">
                 <div><span>In stock</span><b>{{ checkStatusTotalQty | number:'1.0-1' }}<small *ngIf="checkStatusProduct.trackCountBy === 'weight'"> g</small></b></div>
                 <div [class.soon]="isExpiringSoon() && !isExpired()" [class.expired]="isExpired()">
@@ -113,7 +116,11 @@
                 </div>
             </div>
             <div class="foot">
-                <span>Scan another item to check it</span>
+                <span>Scan another to check it</span>
+                <button (click)="photoWish = { kind: 'product', productId: checkStatusProduct.id }"><mat-icon>photo_camera</mat-icon>{{ checkPicture ? 'Another photo' : 'Add a photo' }}</button>
+                <button *ngIf="!checkStatusSourceRecipeId" (click)="photoWish = { kind: 'instructions', productId: checkStatusProduct.id }">
+                    <mat-icon>menu_book</mat-icon>{{ checkStatusProduct.cookingInstructions?.length ? 'New instructions' : 'Add instructions' }}
+                </button>
                 <button *ngIf="checkStatusSourceRecipeId" class="main" (click)="viewRecipeFromCheckStatus(checkStatusSourceRecipeId)">
                     <mat-icon>menu_book</mat-icon>Open the recipe
                 </button>
@@ -261,7 +268,7 @@
         (action)="onCookAction($event)">
         <app-kiosk-voice *ngIf="askingInCook" class="ask-panel" [autoListen]="true"
             examples="How much do I need? What temperature? Is that enough?"
-            (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
+            (stateChange)="onVoiceState($event)" (closed)="closeVoice()" (wantPhoto)="photoWish = { kind: 'question', sessionId: $event }"></app-kiosk-voice>
     </app-kiosk-cook>
 
     <!-- COOK: choosing a recipe -->
@@ -317,6 +324,9 @@
             <button *ngIf="!store.grams && store.count > 1" class="main" (click)="saveStore(store.count)" [disabled]="saving"><mat-icon>print</mat-icon>Save and print {{ store.count }}</button>
         </footer>
     </section>
+
+    <!-- A PHOTO FROM SOMEONE'S PHONE, over everything that isn't ringing -->
+    <app-kiosk-photo *ngFor="let wish of photoWish ? [photoWish] : []" [wish]="wish" (closed)="photoClosed($event)"></app-kiosk-photo>
 
     <!-- HOW MANY, HOW HEAVY, WHICH DATE: asked over the screen that needs it -->
     <section *ngIf="panel" class="screen over" [ngClass]="viewState === 'LABELS' ? 'grey' : 'mint'">

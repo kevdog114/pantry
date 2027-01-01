@@ -1,5 +1,6 @@
 import { NextFunction, Response, Request } from "express";
 import prisma from '../lib/prisma';
+import { mainPhotoFirst } from '../lib/mainPhoto';
 
 export const getById = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     const product = await prisma.product.findUnique({
@@ -27,7 +28,7 @@ export const getById = async (req: Request, res: Response, next: NextFunction): 
             }
         }
     });
-    res.send(product);
+    res.send(mainPhotoFirst(product));
 }
 
 export const create = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -75,7 +76,7 @@ export const create = async (req: Request, res: Response, next: NextFunction): P
         }
     });
 
-    res.send(product);
+    res.send(mainPhotoFirst(product));
 }
 
 export const deleteById = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -130,7 +131,7 @@ export const getAll = async (req: Request, res: Response, next: NextFunction): P
             }
         }
     });
-    res.send(products);
+    res.send(products.map(mainPhotoFirst));
 }
 
 export const updateById = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -194,7 +195,7 @@ export const updateById = async (req: Request, res: Response, next: NextFunction
             }
         }
     });
-    res.send(product);
+    res.send(mainPhotoFirst(product));
 }
 
 export const searchProductByBarcode = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -239,5 +240,5 @@ export const searchProductByBarcode = async (req: Request, res: Response, next: 
         return;
     }
 
-    res.send(productBarcode.product);
+    res.send(mainPhotoFirst(productBarcode.product));
 }

@@ -1,3 +1,4 @@
+import { PhotoService } from '../services/photo.service';
 import { AfterViewInit, Component, input, Input } from '@angular/core';
 import { TagsComponent } from '../tags/tags.component';
 import { FormsModule } from '@angular/forms';
@@ -101,7 +102,7 @@ export class ProductEditComponent implements AfterViewInit {
     }
   }
 
-  constructor(private svc: ProductListService, private router: Router, private geminiService: GeminiService, private snackBar: MatSnackBar, private env: EnvironmentService) {
+  constructor(private svc: ProductListService, private router: Router, private geminiService: GeminiService, private snackBar: MatSnackBar, private env: EnvironmentService, private photos: PhotoService) {
   }
 
   public askGeminiProductDetails() {
@@ -350,6 +351,16 @@ export class ProductEditComponent implements AfterViewInit {
       quantity: 0,
       tags: []
     });
+  }
+
+  /** Saved at once, like generating a picture; a picture that was only just added has to be saved first. */
+  public makeMain = async (file: FileMeta) => {
+    try {
+      await this.photos.makeMain(this.product!.id, file.id);
+      this.product!.files = [file, ...this.product!.files.filter(f => f !== file)];
+    } catch {
+      this.snackBar.open('Save the product first, then choose the main picture.', 'Close', { duration: 4000 });
+    }
   }
 
   public removeImage = (file: FileMeta) => {

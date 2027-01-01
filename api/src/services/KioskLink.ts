@@ -110,6 +110,15 @@ export async function turnStep(io: any, userId: number | undefined, args: { step
     }
 }
 
+/** Tell the kiosk page something. False when it isn't connected. */
+export function tellScreen(io: any, userId: number | undefined, event: string, data: unknown): boolean {
+    const screen = findScreen(userId);
+    const socket = screen && io?.sockets?.sockets?.get(screen.socketId);
+    if (!socket) return false;
+    socket.emit(event, data);
+    return true;
+}
+
 /** Hand a kiosk's answer to whoever asked. True when it was for the assistant. */
 export function settleReply(data: any): boolean {
     const resolve = waiting.get(data?.requestId);

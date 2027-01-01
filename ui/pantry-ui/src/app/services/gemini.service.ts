@@ -142,7 +142,7 @@ export class GeminiService {
    * Note: Images are not supported with streaming; use sendMessage for images.
    */
   sendMessageStream(prompt: string, sessionId?: number, additionalContext?: string, entityType?: string, entityId?: number,
-                    responseMode?: 'text' | 'spoken', inKitchen?: boolean): Observable<StreamEvent> {
+                    responseMode?: 'text' | 'spoken', inKitchen?: boolean, photoRequestId?: string): Observable<StreamEvent> {
     const subject = new Subject<StreamEvent>();
 
     const body = JSON.stringify({
@@ -154,7 +154,9 @@ export class GeminiService {
       // Tells the server to word the reply for the ear rather than the screen.
       responseMode,
       // Lets the answer take the recipe on the kiosk's screen into account.
-      inKitchen
+      inKitchen,
+      // A photo from someone's phone, to ask about.
+      photoRequestId
     });
 
     // We need to use fetch with ReadableStream for SSE over POST

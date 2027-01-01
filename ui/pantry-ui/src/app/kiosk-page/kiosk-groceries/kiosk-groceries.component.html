@@ -18,7 +18,10 @@
 
     <div class="body now" *ngIf="current as row">
         <div class="latest" [class.undone]="row.undone">
-            <p>{{ headline }}</p>
+            <div class="headline">
+                <p>{{ headline }}</p>
+                <button *ngIf="row.entry && !row.entry.hasPhoto && !row.undone && !row.same" (click)="askPhoto(row)"><mat-icon>photo_camera</mat-icon>Add a photo</button>
+            </div>
             <h2 *ngIf="!row.created || row.undone" [ngClass]="size(row.title)">{{ row.title }}</h2>
             <button *ngIf="row.created && !row.undone" class="rename" (click)="startNaming(row)" [disabled]="row.saving" [attr.aria-label]="'Change the name ' + row.title">
                 <h2 [ngClass]="size(row.title)">{{ row.title }}</h2><mat-icon>edit</mat-icon>

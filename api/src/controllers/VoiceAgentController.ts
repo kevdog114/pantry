@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import * as crypto from "crypto";
 import { runChatTurn } from "./GeminiController";
 import { forSpeech } from "./TtsController";
+import { photoSession, takePhoto } from "../services/PhotoRequests";
 
 /**
  * The kiosk's voice assistant, for voice satellites that go through Home
@@ -42,7 +43,7 @@ function messageText(message: any): string {
 }
 
 /** The words to say, out of the assistant's response envelope. */
-function spokenReply(data: any): string {
+export function spokenReply(data: any): string {
     const items = Array.isArray(data?.items) ? data.items : [];
     const text = items
         .filter((i: any) => i?.type === "chat")
@@ -75,17 +76,20 @@ export const voiceCompletion = async (req: Request, res: Response) => {
     // Home Assistant's prompt says which room the speaker is in.
     const setting = messageText(list.find(m => m?.role === "system"));
 
-    let sessionId = findSession(conversation);
+    const userId = (req.user as any)?.id;
+    let sessionId = findSession(conversation) ?? photoSession(userId);
+    const photo = takePhoto(userId); // Taken just now at the kiosk, to ask about
     let reply = "";
     let failure = "";
 
     await runChatTurn({
         prompt,
+        photo,
         sessionId,
         responseMode: "spoken",
         inKitchen: true,
         additionalContext: `The user is talking to a speaker that has no screen, so 'chat' text is all they get. ${setting}`.trim(),
-        userId: (req.user as any)?.id,
+        userId,
         io: req.app.get("io"),
     }, (event, data) => {
         if (event === "session") {

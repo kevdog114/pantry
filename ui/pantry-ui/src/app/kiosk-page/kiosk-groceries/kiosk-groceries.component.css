@@ -15,6 +15,8 @@
     background: var(--block);
 }
 
+.headline { flex: none; min-height: calc(80 * var(--u)); display: flex; align-items: center; justify-content: space-between; gap: calc(20 * var(--u)); }
+.latest .headline button { flex: none; height: calc(100 * var(--u)); display: flex; align-items: center; gap: calc(14 * var(--u)); padding: 0 calc(28 * var(--u)); font-size: calc(42 * var(--u)); white-space: nowrap; }
 .latest p { font-size: calc(42 * var(--u)); }
 .latest h2 { flex: 1; min-height: 0; display: grid; align-items: center; overflow: hidden; padding-bottom: calc(10 * var(--u)); font-size: calc(92 * var(--u)); text-wrap: balance; overflow-wrap: anywhere; }
 .latest h2.long { font-size: calc(76 * var(--u)); }
