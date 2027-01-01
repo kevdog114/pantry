@@ -615,6 +615,7 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
                         if (this.activeMode !== 'CONSUME') return; // Left while it was being looked up
                         this.consumeProduct = product;
                         this.consumeTargetItem = targetItem;
+                        this.lastScan = null; // Found: going back is to the next scan, not to "Looking it up"
                         this.playSuccessSound();
                         return;
                     }

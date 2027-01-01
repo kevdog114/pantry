@@ -132,11 +132,14 @@ def _draw_wrapped_fit(draw, text, box, max_size=26, min_size=14):
         draw.text((x, y + i * line_h), line, font=font, fill='black')
 
 
-def draw_square_label(qr_data, date_str, title, status=None):
+def draw_square_label(qr_data, date_str, title, status=None, date_label='USE BY'):
     """
     23mm x 23mm die-cut layout (202 x 202 px printable at 300 dpi), shared by
     stock and recipe labels: QR top-left, status and date to its right, name
     filling the bottom at the largest size that fits.
+
+    date_label says what the date is. Without it, "OPEN" above a use-by date
+    read as the day the food was opened.
 
     The text used to be fixed at 12-14 px (about 1 mm tall); it is now sized
     to the space available, so short names come out several times larger.
@@ -162,12 +165,16 @@ def draw_square_label(qr_data, date_str, title, status=None):
         dt = datetime.strptime(date_str, '%Y-%m-%d')
         md_str, year_str = dt.strftime('%b %-d'), dt.strftime('%Y')
     except (TypeError, ValueError):
-        md_str, year_str = (date_str or ''), ''
+        md_str, year_str, date_label = 'No date', '', None
 
     cursor_y = margin
     if status:
         font, size = _fit_font(draw, status, right_w, 20, 12)
         draw.text((right_x, cursor_y), status, font=font, fill='black')
+        cursor_y += size + 3
+    if date_label:
+        font, size = _fit_font(draw, date_label, right_w, 18, 11)
+        draw.text((right_x, cursor_y), date_label, font=font, fill='black')
         cursor_y += size + 3
     if md_str:
         font, size = _fit_font(draw, md_str, right_w, 24, 12)
@@ -352,6 +359,7 @@ def create_label_image(data):
                 qr_data,
                 data.get('preparedDate', 'N/A'),
                 apply_abbreviations(data.get('title', ''), data.get('abbreviations', [])),
+                date_label='MADE',
             )
 
         else:
@@ -468,7 +476,9 @@ def create_label_image(data):
         draw.text((text_x, y_cursor), f"Bought: {date_str}", font=font_medium, fill='black')
 
     elif data.get('size') == '23mm':
-        status = "OPEN" if data.get('opened') else ("FRZN" if data.get('frozen') else None)
+        # Leftovers are kept as opened, but nobody opened them
+        opened = data.get('opened') and not data.get('leftover')
+        status = "OPEN" if opened else ("FRZN" if data.get('frozen') else None)
         img = draw_square_label(
             data.get('qrData', f"S2-{data.get('stockId')}"),
             data.get('expirationDate', 'N/A'),
@@ -543,7 +553,7 @@ def create_label_image(data):
         # Additional Status
         if data.get('opened'):
             op_date = data.get('openedDate', '???')
-            draw.text((text_x, y_cursor), f"Opened: {op_date}", font=font_medium, fill='black')
+            draw.text((text_x, y_cursor), f"{'Made' if data.get('leftover') else 'Opened'}: {op_date}", font=font_medium, fill='black')
         elif data.get('frozen'):
             # API doesn't send frozenDate currently, but we can say "Frozen"
             draw.text((text_x, y_cursor), f"FROZEN (Ready)", font=font_medium, fill='black')

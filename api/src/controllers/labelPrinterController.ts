@@ -228,6 +228,7 @@ export const printStockLabelById = async (
             copies: opts.copies || 1,
             frozen: stockItem.frozen,
             opened: stockItem.opened,
+            leftover: stockItem.product.isLeftover, // Kept as opened, but nobody opened it: it was made
             openedDate: stockItem.openedDate ? dateInZone(stockItem.openedDate, tz) : null,
             frozenDate: stockItem.frozenDate ? dateInZone(stockItem.frozenDate, tz) : null,
             createdDate: stockItem.createdAt ? dateInZone(stockItem.createdAt, tz) : null,
