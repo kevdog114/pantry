@@ -1,3 +1,3 @@
 export const environment = {
-    appVersion: '1.36.1'
+    appVersion: '1.37.0'
 };
