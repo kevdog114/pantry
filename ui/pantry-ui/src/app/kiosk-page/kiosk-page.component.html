@@ -213,6 +213,11 @@
         </footer>
     </section>
 
+    <!-- SHOPPING LIST -->
+    <app-kiosk-shopping *ngIf="viewState === 'SHOPPING'" (closed)="closeShopping()" (print)="printShoppingList()">
+        <ng-container *ngTemplateOutlet="running"></ng-container>
+    </app-kiosk-shopping>
+
     <!-- LABELS -->
     <section *ngIf="viewState === 'LABELS'" class="screen grey">
         <header>
@@ -251,7 +256,6 @@
         </header>
         <div class="body utilities last">
             <div class="actions">
-                <button (click)="printShoppingList()"><mat-icon>receipt_long</mat-icon>Print the shopping list</button>
                 <button *ngIf="pbxConfig?.enabled" (click)="openPhone()"><mat-icon>call</mat-icon>Phone</button>
                 <button (click)="exitKiosk()"><mat-icon>logout</mat-icon>Leave kiosk mode</button>
             </div>

@@ -1209,7 +1209,7 @@ async function processLocalIntent(
     if (existingItem) {
       await prisma.shoppingListItem.update({
         where: { id: existingItem.id },
-        data: { quantity: (existingItem.quantity || 1) + 1 }
+        data: existingItem.checked ? { quantity: 1, checked: false } : { quantity: (existingItem.quantity || 1) + 1 }
       });
     } else {
       await prisma.shoppingListItem.create({

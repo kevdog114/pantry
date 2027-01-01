@@ -416,7 +416,8 @@ async function runToolHandler(
                         where: { id: existingItem.id },
                         data: {
                             quantity: args.quantity || 1,
-                            unit: args.unit || existingItem.unit
+                            unit: args.unit || existingItem.unit,
+                            checked: false // Bought before, needed again
                         }
                     });
                     return { message: "Updated shopping list item quantity. Please confirm this to the user.", item: updatedItem };

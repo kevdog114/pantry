@@ -33,7 +33,7 @@ mat-icon {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 1.4fr 1fr 1fr;
+    grid-template-columns: 2.1fr repeat(6, 1fr);
     grid-template-rows: 1fr 1fr;
     gap: calc(8 * var(--u));
 }
@@ -70,12 +70,15 @@ mat-icon {
     text-overflow: ellipsis;
 }
 
+.shopping, .scale, .labels { grid-column: span 2; }
+.food, .timers { grid-column: span 3; }
 .cook { grid-row: span 2; background: #ffd23f; }
 .cook small { white-space: normal; }
 .cook mat-icon { font-size: calc(128 * var(--u)); }
 .cook b { font-size: calc(110 * var(--u)); }
 .food { background: #8fd3c1; }
 .timers { background: #ff9f80; }
+.shopping { background: #f3b4d4; }
 .scale { background: #b9cdf5; }
 .labels { background: #e3e7ee; }
 .running b { font-size: calc(104 * var(--u)); font-variant-numeric: tabular-nums; }

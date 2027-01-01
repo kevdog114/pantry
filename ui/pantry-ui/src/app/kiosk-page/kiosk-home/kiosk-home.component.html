@@ -16,6 +16,10 @@
             <small *ngIf="timers.length > 1">{{ timers[1].name || 'Timer' }} {{ time(timers[1].remainingSeconds) }}{{ timers.length > 2 ? ', +' + (timers.length - 2) + ' more' : '' }}</small>
         </span>
     </button>
+    <button class="tile shopping" (click)="open.emit('shopping')">
+        <mat-icon>shopping_cart</mat-icon>
+        <span><b>Shopping</b><small>{{ toBuy === null ? 'See the list' : toBuy ? toBuy + ' to buy' : 'Nothing to buy' }}</small></span>
+    </button>
     <button class="tile scale" (click)="open.emit('scale')">
         <mat-icon>scale</mat-icon>
         <span><b>Scale</b><small>Weigh anything</small></span>

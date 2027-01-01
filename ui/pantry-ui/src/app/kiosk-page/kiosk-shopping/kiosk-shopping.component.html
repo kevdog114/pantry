@@ -1,0 +1,49 @@
+<!-- THE LIST -->
+<section *ngIf="!adding" class="screen pink">
+    <header>
+        <button class="back" (click)="closed.emit()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+        <h1>Shopping list</h1>
+        <span class="note" *ngIf="items?.length">{{ toBuy ? toBuy + ' to buy' : 'All done' }}</span>
+        <ng-content></ng-content>
+    </header>
+    <div class="body">
+        <div class="items" #list *ngIf="items?.length">
+            <button *ngFor="let item of items; trackBy: byId" role="checkbox" [attr.aria-checked]="item.checked"
+                [class.done]="item.checked" (click)="toggle(item)">
+                <mat-icon>{{ item.checked ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+                <span class="what">{{ item.name }}</span>
+                <span *ngIf="amount(item)">{{ amount(item) }}</span>
+            </button>
+        </div>
+        <div class="lead" *ngIf="items && !items.length">
+            <h2 class="name">Nothing to buy</h2>
+            <p>Scan an empty package to add it, or say “Alexa, add milk to the shopping list”</p>
+        </div>
+        <div class="lead" *ngIf="!items && failed">
+            <h2 class="name long">The list can’t be loaded</h2>
+            <p>Trying again</p>
+        </div>
+    </div>
+    <footer>
+        <button *ngIf="checked" (click)="removeChecked()" [disabled]="busy">Remove {{ checked }} checked</button>
+        <button (click)="print.emit()" [disabled]="!toBuy"><mat-icon>print</mat-icon>Print</button>
+        <button class="main" (click)="startAdding()" [disabled]="!items"><mat-icon>add</mat-icon>Add something</button>
+    </footer>
+</section>
+
+<!-- TYPING SOMETHING TO ADD -->
+<section *ngIf="adding" class="screen pink">
+    <header>
+        <button class="back" (click)="stopAdding()" aria-label="Back to the list"><mat-icon>arrow_back</mat-icon></button>
+        <h1 class="text" [class.hint]="!text"><span>{{ text || 'What do you need?' }}</span><i></i></h1>
+    </header>
+    <div class="body typing">
+        <div class="found">
+            <button *ngFor="let product of found" (click)="add(product.title, product.id)"><span>{{ product.title }}</span></button>
+            <p *ngIf="!found.length">{{ text ? '' : 'Or scan the empty package' }}</p>
+        </div>
+        <app-kiosk-keyboard [value]="text" (valueChange)="type($event)">
+            <button class="main" (click)="add(text)" [disabled]="!text.trim() || busy"><mat-icon>add</mat-icon>Add</button>
+        </app-kiosk-keyboard>
+    </div>
+</section>

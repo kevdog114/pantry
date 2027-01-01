@@ -22,6 +22,7 @@
 .mint { --ground: var(--mint); --block: #c3e8dd; }
 .coral { --ground: var(--coral); --block: #ffc7b3; }
 .sky { --ground: #b9cdf5; --block: #dbe5fb; }
+.pink { --ground: #f3b4d4; --block: #fbdcec; }
 .grey { --ground: #e3e7ee; --block: #ffffff; }
 .white { --ground: #ffffff; --block: #e3e7ee; }
 .yellow { --ground: var(--yellow); --block: #ffe99a; }
@@ -354,7 +355,7 @@ footer .main { font-size: calc(46 * var(--u)); }
 
 /* ---------- utilities and phone ---------- */
 .utilities { display: grid; grid-template-columns: 1.15fr 1fr; gap: calc(40 * var(--u)); }
-.actions { display: grid; grid-auto-rows: 1fr; gap: calc(8 * var(--u)); }
+.actions { display: grid; grid-auto-rows: minmax(0, calc(260 * var(--u))); gap: calc(8 * var(--u)); }
 .actions button, .people button { display: flex; align-items: center; gap: calc(24 * var(--u)); padding: 0 calc(40 * var(--u)); font-size: calc(44 * var(--u)); }
 .about { display: flex; flex-direction: column; padding: calc(32 * var(--u)) calc(40 * var(--u)); background: var(--ink); color: #ffffff; }
 .about h2 { margin-bottom: calc(18 * var(--u)); font-size: calc(56 * var(--u)); }
@@ -368,8 +369,8 @@ footer .main { font-size: calc(46 * var(--u)); }
 /* ---------- choosing a recipe ---------- */
 .meals { min-height: 0; display: flex; flex-direction: column; gap: calc(20 * var(--u)); }
 .meals h2 { font-size: calc(56 * var(--u)); }
-.meals > div { flex: 1; min-height: 0; display: grid; align-content: start; grid-auto-rows: minmax(calc(124 * var(--u)), auto); gap: calc(8 * var(--u)); overflow-y: auto; }
-.meals button { padding: calc(16 * var(--u)) calc(32 * var(--u)); font-size: calc(46 * var(--u)); line-height: 1.1; }
+.meals > div { flex: 1; min-height: 0; display: grid; align-content: start; grid-auto-rows: max-content; gap: calc(8 * var(--u)); overflow-y: auto; }
+.meals button { min-height: calc(124 * var(--u)); padding: calc(16 * var(--u)) calc(32 * var(--u)); font-size: calc(46 * var(--u)); line-height: 1.1; }
 .meals span { display: block; margin-bottom: calc(6 * var(--u)); font-size: calc(40 * var(--u)); }
 .meals p { font-size: calc(44 * var(--u)); }
 

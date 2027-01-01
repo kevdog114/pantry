@@ -3,8 +3,9 @@ import { HttpClient } from '@angular/common/http';
 import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { EnvironmentService } from '../../services/environment.service';
+import { ShoppingListService } from '../../services/shopping-list.service';
 
-export type HomeTarget = 'cook' | 'food' | 'timers' | 'scale' | 'labels' | 'utilities' | 'ask';
+export type HomeTarget = 'cook' | 'food' | 'timers' | 'scale' | 'shopping' | 'labels' | 'utilities' | 'ask';
 
 interface UseSoonItem { name: string; days: number; }
 
@@ -27,17 +28,23 @@ export class KioskHomeComponent implements OnInit, OnDestroy {
 
     useSoon: UseSoonItem[] = [];
     showUseSoon = false;
+    /** How many things are on the shopping list; null until known. */
+    toBuy: number | null = null;
     private refresh: any;
+    private refreshList: any;
 
-    constructor(private http: HttpClient, private env: EnvironmentService) { }
+    constructor(private http: HttpClient, private env: EnvironmentService, private shopping: ShoppingListService) { }
 
     ngOnInit(): void {
         this.loadUseSoon();
         this.refresh = setInterval(() => this.loadUseSoon(), 10 * 60 * 1000);
+        this.loadShopping();
+        this.refreshList = setInterval(() => this.loadShopping(), 30 * 1000);
     }
 
     ngOnDestroy(): void {
         clearInterval(this.refresh);
+        clearInterval(this.refreshList);
     }
 
     private loadUseSoon(): void {
@@ -47,6 +54,13 @@ export class KioskHomeComponent implements OnInit, OnDestroy {
                 if (!items.length) this.showUseSoon = false;
             },
             error: e => console.error('Failed to load food to use soon', e)
+        });
+    }
+
+    private loadShopping(): void {
+        this.shopping.getShoppingList().subscribe({
+            next: list => this.toBuy = list.items.filter(i => !i.checked).length,
+            error: e => console.error('Failed to load the shopping list', e)
         });
     }
 

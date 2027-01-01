@@ -1,4 +1,4 @@
-import { Component, HostListener, OnDestroy, OnInit, NgZone } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, NgZone, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -18,6 +18,7 @@ import { Recipe, RecipeQuickAction } from '../types/recipe';
 import { SocketService } from '../services/socket.service';
 import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
 import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.component';
+import { KioskShoppingComponent } from './kiosk-shopping/kiosk-shopping.component';
 import { KioskKeypadComponent } from './kiosk-keypad/kiosk-keypad.component';
 import { KioskCookComponent, CookAction } from './kiosk-cook/kiosk-cook.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
@@ -27,7 +28,7 @@ import { SpeechPlaybackService } from '../services/speech-playback.service';
 import { AppUpdateService } from '../services/app-update.service';
 import { toDateString } from '../services/calendar-date';
 
-type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'TIMERS' | 'LABELS' | 'PHONE' | 'VOICE';
+type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'TIMERS' | 'LABELS' | 'SHOPPING' | 'PHONE' | 'VOICE';
 
 interface DateChoice { label: string; date: Date; }
 
@@ -49,7 +50,8 @@ type Panel = { title: string } & (
         KioskVoiceComponent,
         KioskHomeComponent,
         KioskCookComponent,
-        KioskKeypadComponent
+        KioskKeypadComponent,
+        KioskShoppingComponent
     ],
     providers: [
         // At the top: the buttons people press next are along the bottom.
@@ -60,6 +62,8 @@ type Panel = { title: string } & (
     styleUrls: ['./kiosk-page.component.css']
 })
 export class KioskPageComponent implements OnInit, OnDestroy {
+    @ViewChild(KioskShoppingComponent) private shopping?: KioskShoppingComponent;
+
     /** The Ask panel is open over the recipe. */
     askingInCook = false;
     /** Which step of the recipe is showing, from 0. */
@@ -339,7 +343,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
      * open and forgotten stop counting after a while, a recipe never does.
      */
     private get inUse(): boolean {
-        if (this.selectedRecipe || this.store || this.panel || this.pendingProduct || this.consumeProduct || this.saving) return true;
+        if (this.selectedRecipe || this.store || this.panel || this.pendingProduct || this.consumeProduct || this.saving || this.shopping?.text) return true;
         if (this.asking || this.speechPlayback.speaking || this.micStream) return true;
         if (this.incomingCall || (this.callState && this.callState.state !== 'DISCONNECTED')) return true;
         // A timer that ended during the reload would never ring.
@@ -374,7 +378,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     private openRecipeForAssistant(recipeId: number): { success: boolean, message?: string } {
         if (!recipeId) return { success: false, message: 'No recipe was given.' };
         // Leaving these would throw away what was entered.
-        if (this.activeMode !== 'NONE' || this.store || this.panel) {
+        if (this.activeMode !== 'NONE' || this.store || this.panel || this.shopping?.text) {
             return { success: false, message: 'The kitchen screen is in the middle of something else. Finish or close it first.' };
         }
 
@@ -1463,6 +1467,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             case 'food': return this.openInventoryMenu();
             case 'timers': return this.openTimers();
             case 'scale': return this.openFreeScale();
+            case 'shopping': return this.openShopping();
             case 'labels': return this.openLabels();
             case 'utilities': return this.openUtilities();
             case 'ask': return this.openVoice();
@@ -1695,6 +1700,38 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         };
         this.socketService.on('tare_complete', handler);
         this.socketService.emit('tare_scale', { kioskId, requestId });
+    }
+
+    // SHOPPING LIST
+    openShopping() {
+        this.viewState = 'SHOPPING';
+        this.activeMode = 'NONE';
+        this.hardwareScanner.setCustomHandler(this.handleShoppingBarcode.bind(this));
+    }
+
+    closeShopping() {
+        this.viewState = 'MAIN';
+        this.status = 'Ready';
+        this.statusSubtext = '';
+        this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
+    }
+
+    /** An empty package: put it on the list. */
+    async handleShoppingBarcode(barcode: string) {
+        if (!barcode || barcode.toLowerCase().startsWith('ha:')) return; // Those go to Home Assistant
+        this.lastUsed = Date.now();
+        if (barcode.toLowerCase().startsWith('r-')) {
+            this.failed('That is a recipe card. Scan something to buy.', barcode);
+            return;
+        }
+        const { product } = await this.resolveBarcode(barcode);
+        if (!this.shopping) return; // Left the screen meanwhile
+        if (!product) {
+            this.failed('That isn’t in the pantry yet. Type its name instead.', barcode);
+            return;
+        }
+        if (await this.shopping.add(product.title, product.id)) this.playSuccessSound();
+        else this.playErrorSound();
     }
 
     printShoppingList() {
