@@ -32,7 +32,7 @@
 .kv-transcript {
     margin: 0 0 calc(14 * var(--u));
     color: #4b5f55;
-    font-size: calc(32 * var(--u));
+    font-size: calc(40 * var(--u));
     line-height: 1.25;
 }
 
@@ -52,7 +52,7 @@
 .kv-examples {
     margin: calc(14 * var(--u)) 0 0;
     color: #4b5f55;
-    font-size: calc(32 * var(--u));
+    font-size: calc(40 * var(--u));
     line-height: 1.35;
 }
 
@@ -100,7 +100,7 @@
 }
 
 .kv-actions button {
-    height: calc(104 * var(--u));
+    height: calc(116 * var(--u));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -110,13 +110,13 @@
     background: #d3dad0;
     color: inherit;
     font: inherit;
-    font-size: calc(32 * var(--u));
+    font-size: calc(40 * var(--u));
     white-space: nowrap;
     cursor: pointer;
 }
 
 .kv-actions button:active { filter: brightness(0.9); }
-.kv-actions .kv-mic { background: var(--ink); color: #f3f5ee; font-size: calc(36 * var(--u)); }
+.kv-actions .kv-mic { background: var(--ink); color: #f3f5ee; font-size: calc(42 * var(--u)); }
 .kv-actions .kv-mic.listening { background: #b3321a; }
 .kv-actions .kv-mic:disabled { opacity: 0.45; }
 .kv-actions .playing { background: #f5c84c; }

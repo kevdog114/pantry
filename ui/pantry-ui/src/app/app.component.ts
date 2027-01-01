@@ -77,7 +77,7 @@ export class AppComponent implements OnInit {
     // Watch for new deployments. The kiosk reloads itself — nobody is standing
     // there to accept a prompt, and a wall display stuck on a stale build is
     // worse than a two-second reload. Everywhere else it offers the choice.
-    this.appUpdate.start(location.pathname.includes('/kiosk-mode'));
+    this.appUpdate.start(() => this.router.url.includes('/kiosk-mode'));
 
     // Subscribe to claimed status
     // Subscribe to claimed status

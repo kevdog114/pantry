@@ -266,3 +266,14 @@ body.kiosk-mode {
     border: 2px solid var(--mat-sys-primary, #0097a7);
   }
 }
+// Messages on the kitchen kiosk, read from across the room
+.kiosk-message.mat-mdc-snack-bar-container {
+  --mdc-snackbar-container-color: #16233a;
+  --mdc-snackbar-supporting-text-color: #ffffff;
+  --mdc-snackbar-supporting-text-size: 4.6vh;
+  --mdc-snackbar-supporting-text-line-height: 1.3;
+  --mat-snack-bar-button-color: #ffd23f;
+
+  .mdc-snackbar__surface { max-width: 90vw; padding: 1vh 1vw; }
+  .mdc-button { font-size: 4.6vh; height: auto; padding: 1.5vh 2vh; }
+}

@@ -1,1387 +1,410 @@
-<div class="kiosk-container">
-    <!-- Body with optional timer sidebar -->
-    <div class="kiosk-body" [class.has-sidebar]="showTimerSidebar">
-        <!-- Main Content Area -->
-        <div class="kiosk-main">
-            <!-- Status Section (Collapsible Header) -->
-            <div *ngIf="!ownsScreen" class="status-section" [class.minimized]="isFullScreen(viewState)">
-                <mat-icon *ngIf="activeMode !== 'NONE'" class="pulse-icon">qr_code_scanner</mat-icon>
-
-                <div class="d-flex flex-column align-items-center" [class.align-items-start]="isFullScreen(viewState)">
-                    <h1 class="status-text">{{ status }}</h1>
-                    <h2 *ngIf="statusSubtext" class="status-subtext">{{ statusSubtext }}</h2>
-                </div>
-            </div>
-
-            <!-- Main Action Area -->
-            <div class="action-section" [class.bare]="ownsScreen">
-
-                <!-- --- MODES (Restock, Consume, Inventory) --- -->
-
-                <!-- RESTOCK -->
-                <div *ngIf="activeMode === 'RESTOCK'" class="h-full flex flex-col p-4 gap-4">
-
-                    <!-- STATE: SCAN (Existing) -->
-                    <ng-container *ngIf="restockState === 'SCAN'">
-                        <!-- Scanned Item Display -->
-                        <div
-                            class="flex-1 rounded-3xl bg-white/5 border border-white/10 flex flex-col items-center justify-center relative overflow-hidden">
-                            <div *ngIf="!lastScan" class="flex flex-col items-center text-gray-500 animate-pulse">
-                                <mat-icon class="text-8xl mb-4">qr_code_scanner</mat-icon>
-                                <span class="text-2xl">SCAN ITEM TO ADD</span>
-                            </div>
-
-                            <div *ngIf="lastScan"
-                                class="flex flex-col items-center text-center p-8 w-full animate-in fade-in zoom-in duration-300">
-                                <mat-icon *ngIf="lastScan.type === 'success'"
-                                    class="text-green-500 text-8xl mb-4 scale-150">check_circle</mat-icon>
-                                <mat-icon *ngIf="lastScan.type === 'error'"
-                                    class="text-red-500 text-8xl mb-4 scale-150">error</mat-icon>
-                                <mat-icon *ngIf="lastScan.type === 'info'"
-                                    class="text-blue-500 text-8xl mb-4 animate-spin">sync</mat-icon>
-
-                                <h2 class="text-6xl font-extrabold mb-4 w-full break-words tracking-tight leading-tight"
-                                    [class.text-green-400]="lastScan.type === 'success'"
-                                    [class.text-red-500]="lastScan.type === 'error'">
-                                    {{ lastScan.title }}
-                                </h2>
-                                <h3 class="text-3xl text-cyan-400 font-mono">{{ lastScan.status }}</h3>
-                            </div>
-
-
-                        </div>
-
-                        <button class="k-btn success h-32" (click)="finishAction()">
-                            <mat-icon style="transform: scale(1.5);">check</mat-icon>
-                            <span class="text-2xl ml-4">DONE</span>
-                        </button>
-                    </ng-container>
-
-                    <!-- STATE: OPTIONS -->
-                    <div *ngIf="restockState === 'OPTIONS'"
-                        class="flex-1 flex flex-col gap-4 animate-in fade-in zoom-in duration-300">
-                        <div
-                            class="bg-white/5 border border-white/10 rounded-3xl p-8 flex-1 flex flex-col items-center justify-center text-center">
-                            <h2 class="text-5xl font-bold mb-2 text-white">{{ pendingProduct?.title }}</h2>
-                            <div class="text-2xl text-gray-400 mb-12 font-mono">
-                                <span *ngIf="pendingProduct?.trackCountBy !== 'weight'" class="mr-4">Qty: <span
-                                        class="text-cyan-400 font-bold">{{ pendingQuantity }}</span></span>
-                                <span>Exp: <span class="text-cyan-400">{{ pendingExpiration ? (pendingExpiration |
-                                        date:'mediumDate') : 'None' }}</span></span>
-                            </div>
-
-                            <div class="options-button-grid">
-                                <!-- WEIGHT CONTROL -->
-                                <button *ngIf="pendingProduct?.trackCountBy === 'weight'"
-                                    class="k-btn primary h-full scale-button" style="font-size: 1.5rem;"
-                                    (click)="openRestockWeigh()">
-                                    <mat-icon class="mb-4">scale</mat-icon>
-                                    <span class="text-3xl mt-4 font-bold">WEIGH ITEM</span>
-                                </button>
-
-                                <!-- QUANTITY CONTROL -->
-                                <button *ngIf="pendingProduct?.trackCountBy !== 'weight'" class="k-btn primary h-full"
-                                    style="font-size: 1.5rem;" (click)="openRestockQuantity()">
-                                    <mat-icon class="mb-4">dialpad</mat-icon>
-                                    <span class="text-3xl mt-4 font-bold">CHANGE QTY</span>
-                                </button>
-
-                                <button class="k-btn accent h-full" style="font-size: 1.5rem;"
-                                    (click)="openRestockExpiration()">
-                                    <mat-icon class="mb-4">calendar_today</mat-icon>
-                                    <span class="text-3xl mt-4 font-bold">CHANGE EXPIRATION</span>
-                                </button>
-
-                                <!-- QUANTITY ADD CONFIRMATION (Explicit Button for Qty Items) -->
-                                <button class="k-btn success h-full col-span-2" style="font-size: 2rem;"
-                                    (click)="finishRestockSession()">
-                                    <mat-icon class="mb-2">check_circle</mat-icon>
-                                    <span class="text-4xl ml-4 font-bold">FINISH RESTOCK</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- STATE: WEIGH -->
-                    <div *ngIf="restockState === 'WEIGH'" class="flex-1 flex flex-col gap-4">
-                        <div
-                            class="flex-1 bg-white/5 border border-white/10 rounded-3xl flex flex-col items-center justify-center relative overflow-hidden">
-                            <div class="absolute top-6 left-6 z-10">
-                                <span class="text-gray-400 font-bold tracking-widest text-xl">SCALE</span>
-                            </div>
-
-                            <div class="flex-1 flex flex-col items-center justify-center">
-                                <div class="font-mono leading-none font-bold text-white slashed-zero"
-                                    style="font-size: 12rem;">
-                                    {{ weightInGrams | number:'1.0-0' }}
-                                </div>
-                                <div class="text-6xl text-cyan-400 font-bold tracking-widest uppercase mt-4">g
-                                </div>
-                                <!-- Secondary Units -->
-                                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
-                                <div class="scale-secondary-units" style="margin-top: 16px;">
-                                    <div class="scale-secondary-unit">
-                                        <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
-                                        <span class="scale-secondary-label">oz</span>
-                                    </div>
-                                    <div class="scale-secondary-divider"></div>
-                                    <div class="scale-secondary-unit">
-                                        <span class="scale-secondary-value">{{ weightInLbsOz }}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-3 gap-4" style="height: 200px; flex-shrink: 0;">
-                            <button class="k-btn h-full" (click)="tareScale()">
-                                <mat-icon class="scale-150 mb-2">restart_alt</mat-icon> <span
-                                    class="text-3xl">TARE</span>
-                            </button>
-                            <button class="k-btn h-full" (click)="backToRestockOptions()">
-                                <mat-icon class="scale-150 mb-2">arrow_back</mat-icon> <span
-                                    class="text-3xl">BACK</span>
-                            </button>
-                            <button class="k-btn success h-full" (click)="captureRestockWeight()">
-                                <mat-icon class="scale-150 mb-2">check_circle</mat-icon> <span
-                                    class="text-3xl font-bold">CAPTURE</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- STATE: QUANTITY PAD -->
-                    <div *ngIf="restockState === 'QUANTITY_PAD'" class="flex-1 flex flex-col gap-4">
-                        <div class="bg-white/5 border border-white/10 rounded-3xl flex-1 flex flex-col p-4 relative">
-                            <div class="flex-1 flex items-center justify-center mb-4 border-b border-white/10">
-                                <span class="text-[8rem] font-bold font-mono">{{ numpadValue || '_' }}</span>
-                            </div>
-
-                            <div class="numpad-grid">
-                                <button *ngFor="let d of ['1','2','3','4','5','6','7','8','9']"
-                                    class="k-btn text-5xl font-mono" (click)="numpadInput(d)">{{d}}</button>
-                                <button class="k-btn text-3xl font-bold text-red-400"
-                                    (click)="numpadBackspace()">DEL</button>
-                                <button class="k-btn text-5xl font-mono" (click)="numpadInput('0')">0</button>
-                                <button class="k-btn text-3xl font-bold text-green-400"
-                                    (click)="numpadConfirm()">OK</button>
-                            </div>
-                        </div>
-                        <div class="back-btn-row">
-                            <button class="k-icon-btn"
-                                (click)="backToRestockOptions()"><mat-icon>arrow_back</mat-icon></button>
-                        </div>
-                    </div>
-
-                    <!-- STATE: EXPIRATION -->
-                    <div *ngIf="restockState === 'EXPIRATION'" class="flex-1 flex flex-col gap-4">
-                        <h2 class="text-center text-4xl font-bold my-4">Select Expiration</h2>
-                        <div class="expiration-grid">
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('4d')">4 Days</button>
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('1w')">1 Week</button>
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('2w')">2 Weeks</button>
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('6m')">6 Months</button>
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('1y')">1 Year</button>
-                            <button class="k-btn text-3xl" (click)="setRestockExpiration('2y')">2 Years</button>
-                            <button class="k-btn warn col-span-2 text-3xl"
-                                (click)="setRestockExpiration('none')">NONE</button>
-                        </div>
-                        <div class="back-btn-row">
-                            <button class="k-icon-btn"
-                                (click)="backToRestockOptions()"><mat-icon>arrow_back</mat-icon></button>
-                        </div>
-                    </div>
-
-                </div>
-
-                <!-- CONSUME -->
-                <div *ngIf="activeMode === 'CONSUME'" class="h-full flex flex-col p-4 gap-4">
-                    <!-- STATE: SCAN (default) -->
-                    <ng-container *ngIf="consumeState === 'SCAN'">
-                        <!-- Scanned Item Display -->
-                        <div
-                            class="flex-1 rounded-3xl bg-white/5 border border-white/10 flex flex-col items-center justify-center relative overflow-hidden">
-                            <div *ngIf="!lastScan" class="flex flex-col items-center text-gray-500 animate-pulse">
-                                <mat-icon class="text-8xl mb-4">qr_code_scanner</mat-icon>
-                                <span class="text-2xl">SCAN ITEM TO CONSUME</span>
-                            </div>
-
-                            <div *ngIf="lastScan"
-                                class="flex flex-col items-center text-center p-8 w-full animate-in fade-in zoom-in duration-300">
-                                <mat-icon *ngIf="lastScan.type === 'success'"
-                                    class="text-orange-500 text-8xl mb-4 scale-150">restaurant</mat-icon>
-                                <mat-icon *ngIf="lastScan.type === 'error'"
-                                    class="text-red-500 text-8xl mb-4 scale-150">error</mat-icon>
-                                <mat-icon *ngIf="lastScan.type === 'info'"
-                                    class="text-blue-500 text-8xl mb-4 animate-spin">sync</mat-icon>
-
-                                <h2 class="text-5xl font-bold mb-4 w-full break-words">{{ lastScan.title }}</h2>
-                                <h3 class="text-3xl text-orange-400 font-mono">{{ lastScan.status }}</h3>
-                            </div>
-
-
-                        </div>
-
-                        <button class="k-btn success h-32" (click)="finishAction()">
-                            <mat-icon style="transform: scale(1.5);">check</mat-icon>
-                            <span class="text-2xl ml-4">DONE</span>
-                        </button>
-                    </ng-container>
-
-                    <!-- STATE: WEIGHT_OPTIONS (Use All / Weigh Remaining) -->
-                    <ng-container *ngIf="consumeState === 'WEIGHT_OPTIONS'">
-                        <div class="flex-1 flex flex-col gap-4 animate-in fade-in zoom-in duration-300">
-                            <div
-                                class="bg-white/5 border border-white/10 rounded-3xl p-8 flex-1 flex flex-col items-center justify-center text-center">
-                                <h2 class="text-5xl font-bold mb-2 text-white">{{ consumeProduct?.title }}</h2>
-                                <div class="text-2xl text-gray-400 mb-12 font-mono">
-                                    <span>Current: <span class="text-cyan-400 font-bold">{{ consumeItemCurrentWeight }}</span></span>
-                                </div>
-
-                                <div class="consume-weight-actions">
-                                    <button class="k-btn warn consume-action-btn" (click)="consumeUseAll()">
-                                        <mat-icon class="mb-4">delete_forever</mat-icon>
-                                        <span class="text-3xl mt-4 font-bold">USE ALL</span>
-                                    </button>
-                                    <button class="k-btn primary consume-action-btn" (click)="openConsumeWeighRemaining()">
-                                        <mat-icon class="mb-4">scale</mat-icon>
-                                        <span class="text-3xl mt-4 font-bold">WEIGH REMAINING</span>
-                                    </button>
-                                </div>
-                            </div>
-                            <button class="k-btn h-32" (click)="cancelConsume()">
-                                <mat-icon>arrow_back</mat-icon>
-                                <span class="text-2xl mt-4">BACK</span>
-                            </button>
-                        </div>
-                    </ng-container>
-
-                    <!-- STATE: WEIGH_REMAINING -->
-                    <ng-container *ngIf="consumeState === 'WEIGH_REMAINING'">
-                        <div class="flex-1 flex flex-col gap-4">
-                            <div
-                                class="flex-1 bg-white/5 border border-white/10 rounded-3xl flex flex-col items-center justify-center relative overflow-hidden">
-                                <div class="absolute top-6 left-6 z-10">
-                                    <span class="text-gray-400 font-bold tracking-widest text-xl">WEIGH REMAINING</span>
-                                </div>
-
-                                <div class="flex-1 flex flex-col items-center justify-center">
-                                    <div class="font-mono leading-none font-bold text-white slashed-zero"
-                                        style="font-size: 12rem;">
-                                        {{ weightInGrams | number:'1.0-0' }}
-                                    </div>
-                                    <div class="text-6xl text-cyan-400 font-bold tracking-widest uppercase mt-4">g
-                                    </div>
-                                    <!-- Secondary Units -->
-                                    <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
-                                    <div class="scale-secondary-units" style="margin-top: 16px;">
-                                        <div class="scale-secondary-unit">
-                                            <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
-                                            <span class="scale-secondary-label">oz</span>
-                                        </div>
-                                        <div class="scale-secondary-divider"></div>
-                                        <div class="scale-secondary-unit">
-                                            <span class="scale-secondary-value">{{ weightInLbsOz }}</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="grid grid-cols-3 gap-4" style="height: 200px; flex-shrink: 0;">
-                                <button class="k-btn h-full" (click)="tareScale()">
-                                    <mat-icon class="scale-150 mb-2">restart_alt</mat-icon> <span
-                                        class="text-3xl">TARE</span>
-                                </button>
-                                <button class="k-btn h-full" (click)="backToConsumeOptions()">
-                                    <mat-icon class="scale-150 mb-2">arrow_back</mat-icon> <span
-                                        class="text-3xl">BACK</span>
-                                </button>
-                                <button class="k-btn success h-full" (click)="captureConsumeRemaining()">
-                                    <mat-icon class="scale-150 mb-2">check_circle</mat-icon> <span
-                                        class="text-3xl font-bold">CAPTURE</span>
-                                </button>
-                            </div>
-                        </div>
-                    </ng-container>
-                </div>
-
-                <!-- CHECK STATUS -->
-                <div *ngIf="activeMode === 'CHECK_STATUS'" class="h-full flex flex-col p-4 gap-4">
-                    <!-- No product scanned yet -->
-                    <ng-container *ngIf="!checkStatusProduct">
-                        <div
-                            class="flex-1 rounded-3xl bg-white/5 border border-white/10 flex flex-col items-center justify-center">
-                            <div class="flex flex-col items-center text-gray-500 animate-pulse">
-                                <mat-icon class="text-8xl mb-4">qr_code_scanner</mat-icon>
-                                <span class="text-2xl">SCAN ITEM TO CHECK</span>
-                            </div>
-                        </div>
-                        <div class="back-btn-row">
-                            <button class="k-icon-btn" (click)="finishAction()"><mat-icon>arrow_back</mat-icon></button>
-                        </div>
-                    </ng-container>
-
-                    <!-- Product found -->
-                    <ng-container *ngIf="checkStatusProduct">
-                        <div
-                            class="flex-1 rounded-3xl bg-white/5 border border-white/10 flex flex-col items-center justify-center p-8 text-center animate-in fade-in zoom-in duration-300">
-                            <!-- Product Name -->
-                            <h2 class="text-5xl font-bold mb-8 text-white w-full break-words leading-tight">{{
-                                checkStatusProduct.title }}</h2>
-
-                            <!-- Info Cards -->
-                            <div class="w-full flex flex-col gap-4 max-w-lg">
-
-                                <!-- Expiration -->
-                                <div
-                                    class="bg-white/5 border border-white/10 rounded-2xl p-6 flex items-center justify-between">
-                                    <div class="flex items-center">
-                                        <mat-icon class="text-gray-400 mr-4"
-                                            style="font-size: 36px; width: 36px; height: 36px;">calendar_today</mat-icon>
-                                        <span class="text-2xl text-gray-400 font-bold uppercase tracking-wider">
-                                            {{ checkStatusIsStockScan ? 'EXPIRATION' : 'NEXT EXPIRE' }}
-                                        </span>
-                                    </div>
-                                    <span class="text-4xl font-mono font-bold" [class.text-cyan-400]="!isExpiringSoon()"
-                                        [class.text-yellow-500]="isExpiringSoon() && !isExpired()"
-                                        [class.text-red-500]="isExpired()">
-                                        <ng-container *ngIf="checkStatusIsStockScan && checkStatusStockItem">
-                                            {{ checkStatusStockItem.expirationDate ?
-                                            (checkStatusStockItem.expirationDate |
-                                            date:'mediumDate') : 'None' }}
-                                        </ng-container>
-                                        <ng-container *ngIf="!checkStatusIsStockScan">
-                                            {{ checkStatusNextExpire ? (checkStatusNextExpire | date:'mediumDate') :
-                                            'None' }}
-                                        </ng-container>
-                                    </span>
-                                </div>
-
-                                <!-- Total In Stock -->
-                                <div
-                                    class="bg-white/5 border border-white/10 rounded-2xl p-6 flex items-center justify-between">
-                                    <div class="flex items-center">
-                                        <mat-icon class="text-gray-400 mr-4"
-                                            style="font-size: 36px; width: 36px; height: 36px;">inventory_2</mat-icon>
-                                        <span class="text-2xl text-gray-400 font-bold uppercase tracking-wider">IN
-                                            STOCK</span>
-                                    </div>
-                                    <span class="text-5xl font-mono font-bold"
-                                        [class.text-green-400]="checkStatusTotalQty > 0"
-                                        [class.text-red-500]="checkStatusTotalQty === 0">
-                                        {{ checkStatusTotalQty }}
-                                    </span>
-                                </div>
-
-                                <!-- View Recipe (prep/leftover items) -->
-                                <button *ngIf="checkStatusSourceRecipeId"
-                                    class="k-btn accent w-full"
-                                    (click)="viewRecipeFromCheckStatus(checkStatusSourceRecipeId)">
-                                    <mat-icon>menu_book</mat-icon><span>VIEW RECIPE</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div class="back-btn-row">
-                            <button class="k-icon-btn" (click)="finishAction()"><mat-icon>arrow_back</mat-icon></button>
-                        </div>
-                    </ng-container>
-                </div>
-
-                <!-- --- VIEW STATES --- -->
-
-                <!-- MAIN MENU -->
-                <app-kiosk-home *ngIf="viewState === 'MAIN' && activeMode === 'NONE'" [timers]="sortedSidebarTimers"
-                    [clock]="clock" [online]="isOnline" [message]="homeMessage"
-                    (open)="openFromHome($event)"></app-kiosk-home>
-
-                <!-- VOICE, when not asked from a recipe -->
-                <app-kiosk-voice *ngIf="viewState === 'VOICE'" class="ask-full" [autoListen]="true"
-                    examples="Add something to the shopping list, open a recipe, start a timer, play music."
-                    (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
-
-                <!-- INVENTORY MENU -->
-                <div *ngIf="viewState === 'INVENTORY_MENU' && activeMode === 'NONE'" class="subpage-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn"
-                            (click)="closeInventoryMenu()"><mat-icon>arrow_back</mat-icon></button>
-                        <span class="subpage-title">INVENTORY</span>
-                    </div>
-                    <div class="grid-menu">
-                        <button class="k-btn primary" (click)="setMode('RESTOCK')">
-                            <mat-icon>inventory_2</mat-icon><span>RESTOCK</span>
-                        </button>
-                        <button class="k-btn accent" (click)="setMode('CONSUME')">
-                            <mat-icon>restaurant</mat-icon><span>CONSUME</span>
-                        </button>
-                        <button class="k-btn" (click)="setMode('CHECK_STATUS')">
-                            <mat-icon>search</mat-icon><span>CHECK STATUS</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- UTILITIES -->
-                <div *ngIf="viewState === 'UTILITIES'" class="subpage-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="closeUtilities()"><mat-icon>arrow_back</mat-icon></button>
-                        <span class="subpage-title">UTILITIES</span>
-                    </div>
-                    <div class="grid-menu">
-                        <button class="k-btn" (click)="printShoppingList()">
-                            <mat-icon>receipt_long</mat-icon><span>PRINT SHOPPING LIST</span>
-                        </button>
-                        <button class="k-btn" (click)="openHardware()">
-                            <mat-icon>settings_input_component</mat-icon><span>HARDWARE</span>
-                        </button>
-                        <button *ngIf="pbxConfig && pbxConfig.enabled" class="k-btn success" (click)="openPhone()">
-                            <mat-icon>phone</mat-icon><span>PHONE</span>
-                        </button>
-                    </div>
-                </div>
-
-
-
-                <!-- HARDWARE -->
-                <div *ngIf="viewState === 'HARDWARE'" class="subpage-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="closeHardware()"><mat-icon>arrow_back</mat-icon></button>
-                        <span class="subpage-title">HARDWARE</span>
-                    </div>
-                    <div class="grid-menu">
-                        <button class="k-btn primary" (click)="testSpeaker()">
-                            <mat-icon>volume_up</mat-icon><span>TEST SPEAKER</span>
-                        </button>
-
-                        <div class="hardware-panel p-4" style="padding: 16px !important;">
-                            <span class="text-xl text-gray-400 font-bold">MIC CHECK</span>
-
-                            <div class="mic-level-container" style="height: 32px;">
-                                <div class="mic-grid-lines">
-                                    <div class="mic-grid-line" *ngFor="let i of [1,2,3,4,5,6,7,8,9]"></div>
-                                </div>
-                                <div class="mic-level-bar" [style.width.%]="micVolume"></div>
-                            </div>
-
-                            <button class="k-icon-btn mt-2" (click)="toggleMicTest()" [class.warn]="micStream">
-                                <mat-icon>{{ micStream ? 'mic_off' : 'mic' }}</mat-icon>
-                            </button>
-
-                            <div class="mt-4 pt-4 border-t border-white/10 w-full flex justify-between items-center">
-                                <span class="text-sm text-gray-500">BRIDGE VERSION</span>
-                                <span class="font-mono font-bold" [class.text-green-500]="bridgeVersion !== 'Offline'"
-                                    [class.text-red-500]="bridgeVersion === 'Offline'">
-                                    {{ isLoadingBridgeVersion ? 'Loading...' : bridgeVersion }}
-                                </span>
-                            </div>
-
-                            <div class="mt-4 pt-4 border-t border-white/10 w-full flex justify-between items-center"
-                                *ngIf="scaleInfo">
-                                <span class="text-sm text-gray-500">SCALE FIRMWARE</span>
-                                <span class="font-mono font-bold text-blue-400">
-                                    {{ scaleInfo.firmware }}
-                                </span>
-                            </div>
-
-                            <div class="mt-4 pt-4 border-t border-white/10 w-full flex justify-between items-center"
-                                *ngIf="!scaleInfo && !isLoadingBridgeVersion && bridgeVersion !== 'Offline'">
-                                <span class="text-sm text-gray-500">SCALE</span>
-                                <span class="font-mono font-bold text-gray-500">
-                                    NOT DETECTED
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- PRINT LABELS -->
-                <div *ngIf="viewState === 'PRINT_LABELS'" class="subpage-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="openUtilities()"><mat-icon>arrow_back</mat-icon></button>
-                        <span class="subpage-title">PRINT LABELS</span>
-                    </div>
-                    <div class="grid-menu">
-                        <button class="k-btn primary" (click)="printLabel('Opened', 0)">
-                            <mat-icon>calendar_today</mat-icon><span>OPENED TODAY</span>
-                        </button>
-                        <button class="k-btn warn" (click)="printLabel('Expires', 3)">
-                            <mat-icon>timer</mat-icon><span>EXP +3 DAYS</span>
-                        </button>
-                        <button class="k-btn warn" (click)="printLabel('Expires', 7)">
-                            <mat-icon>timer</mat-icon><span>EXP +7 DAYS</span>
-                        </button>
-                        <button class="k-btn warn" (click)="printLabel('Expires', 30)">
-                            <mat-icon>timer</mat-icon><span>EXP +1 MONTH</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- QUICK LABEL (Legacy) -->
-                <div *ngIf="viewState === 'QUICK_LABEL'" class="quick-label-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="openUtilities()"><mat-icon>arrow_back</mat-icon></button>
-                    </div>
-
-                    <div class="ql-type-grid">
-                        <button *ngFor="let type of quickLabelTypes" class="k-btn"
-                            [class.primary]="quickLabelSelectedType === type" (click)="selectQuickLabelType(type)">
-                            <mat-icon>{{ getQuickLabelIcon(type) }}</mat-icon>
-                            <span>{{ type }}</span>
-                        </button>
-                    </div>
-
-                    <div class="flex-1 flex gap-4">
-                        <!-- Date Picker styled container -->
-                        <div
-                            class="flex-1 bg-white/5 border border-white/10 rounded-2xl flex flex-col items-center justify-center p-6 relative">
-                            <span class="text-gray-400 font-bold mb-4">DATE</span>
-                            <mat-form-field appearance="fill" class="w-full text-center">
-                                <mat-label>Choose Date</mat-label>
-                                <input matInput [matDatepicker]="picker" [(ngModel)]="quickLabelDate">
-                                <mat-datepicker-toggle matIconSuffix [for]="picker"></mat-datepicker-toggle>
-                                <mat-datepicker #picker touchUi></mat-datepicker>
-                            </mat-form-field>
-                            <div class="text-2xl mt-4 font-mono text-cyan-400">{{ quickLabelDate | date:'fullDate' }}
-                            </div>
-                        </div>
-
-                        <button class="k-btn accent w-1/3" (click)="printCustomQuickLabel()"
-                            [disabled]="!quickLabelSelectedType || !quickLabelDate">
-                            <mat-icon style="font-size: 64px; width: 64px; height: 64px;">print</mat-icon>
-                            <span>PRINT</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- LABELS (Merged Feature) -->
-                <div *ngIf="viewState === 'LABELS'" class="labels-layout">
-                    <!-- Action Buttons -->
-                    <div class="labels-action-grid">
-                        <button *ngFor="let action of labelActions" class="labels-action-btn"
-                            [class.selected]="labelSelectedAction === action" (click)="selectLabelAction(action)">
-                            <mat-icon>{{ getLabelActionIcon(action) }}</mat-icon>
-                            <span>{{ action }}</span>
-                        </button>
-                    </div>
-
-                    <!-- Day Selector -->
-                    <div class="labels-day-grid">
-                        <button *ngFor="let opt of labelDayOptions" class="labels-day-btn"
-                            [class.selected]="labelSelectedDay === opt.value" (click)="selectLabelDay(opt.value)">
-                            <span class="labels-day-text">{{ opt.value === 'custom' ? customDayButtonText : opt.label
-                                }}</span>
-                        </button>
-                    </div>
-
-                    <!-- Bottom Buttons -->
-                    <div class="labels-bottom-row">
-                        <button class="labels-back-btn" (click)="closeLabels()">
-                            <mat-icon>arrow_back</mat-icon>
-                            <span>BACK</span>
-                        </button>
-                        <button class="labels-copies-btn" (click)="openLabelCopiesKeypad()">
-                            <span class="labels-copies-count">{{ labelCopies }}</span>
-                            <span class="labels-copies-label">{{ labelCopies === 1 ? 'COPY' : 'COPIES' }}</span>
-                        </button>
-                        <button class="labels-print-btn" (click)="printLabelNew()">
-                            <mat-icon>print</mat-icon>
-                            <span>PRINT</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- LABELS CUSTOM DATE -->
-                <div *ngIf="viewState === 'LABELS_CUSTOM_DATE'" class="timers-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn"
-                            (click)="labelDateKeypadCancel()"><mat-icon>arrow_back</mat-icon></button>
-                        <span
-                            style="font-size: 1.5rem; font-weight: bold; color: var(--k-text-dim); letter-spacing: 2px;">CUSTOM
-                            DATE</span>
-                    </div>
-
-                    <div class="keypad-container">
-                        <!-- Display -->
-                        <div class="keypad-display">
-                            <span class="keypad-value" style="letter-spacing: 4px;">{{ labelCustomDateDisplay }}</span>
-                            <span class="keypad-unit">mm/dd/yyyy</span>
-                        </div>
-
-                        <!-- Keypad Grid -->
-                        <div class="keypad-grid">
-                            <button *ngFor="let n of [1,2,3,4,5,6,7,8,9]" class="keypad-btn"
-                                (click)="labelDateKeypadPress(n)" [disabled]="isCustomDateComplete">{{ n }}</button>
-                            <button class="keypad-btn keypad-clear" (click)="labelDateKeypadCancel()">CANCEL</button>
-                            <button class="keypad-btn" (click)="labelDateKeypadPress(0)"
-                                [disabled]="isCustomDateComplete">0</button>
-                            <button class="keypad-btn keypad-backspace" (click)="labelDateKeypadBackspace()">
-                                <mat-icon>backspace</mat-icon>
-                            </button>
-                        </div>
-
-                        <!-- OK Button -->
-                        <button class="keypad-start-btn" [disabled]="!isCustomDateValid"
-                            (click)="labelDateKeypadConfirm()">
-                            <mat-icon style="font-size: 32px; width: 32px; height: 32px;">check</mat-icon>
-                            OK
-                        </button>
-                    </div>
-                </div>
-
-                <!-- LABELS COPIES KEYPAD -->
-                <div *ngIf="viewState === 'LABELS_COPIES_KEYPAD'" class="timers-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn"
-                            (click)="labelCopiesKeypadCancel()"><mat-icon>arrow_back</mat-icon></button>
-                        <span
-                            style="font-size: 1.5rem; font-weight: bold; color: var(--k-text-dim); letter-spacing: 2px;">COPIES</span>
-                    </div>
-
-                    <div class="keypad-container">
-                        <!-- Display -->
-                        <div class="keypad-display">
-                            <span class="keypad-value">{{ labelCopiesKeypadValue || '0' }}</span>
-                            <span class="keypad-unit">copies</span>
-                        </div>
-
-                        <!-- Keypad Grid -->
-                        <div class="keypad-grid">
-                            <button *ngFor="let n of [1,2,3,4,5,6,7,8,9]" class="keypad-btn"
-                                (click)="labelCopiesKeypadPress(n)">{{ n }}</button>
-                            <button class="keypad-btn keypad-clear" (click)="labelCopiesKeypadCancel()">CANCEL</button>
-                            <button class="keypad-btn" (click)="labelCopiesKeypadPress(0)">0</button>
-                            <button class="keypad-btn keypad-backspace" (click)="labelCopiesKeypadBackspace()">
-                                <mat-icon>backspace</mat-icon>
-                            </button>
-                        </div>
-
-                        <!-- OK Button -->
-                        <button class="keypad-start-btn" [disabled]="!labelCopiesKeypadValue || labelCopiesKeypadValue === '0'"
-                            (click)="labelCopiesKeypadConfirm()">
-                            <mat-icon style="font-size: 32px; width: 32px; height: 32px;">check</mat-icon>
-                            OK
-                        </button>
-                    </div>
-                </div>
-
-                <!-- SCALE (Full Screen Overlay) -->
-                <!-- SCALE (Full Screen Overlay) - Redesigned for 6-inch screen without Tailwind -->
-                <div *ngIf="viewState === 'SCALE'" class="scale-view-overlay">
-                    <!-- Header -->
-                    <div class="scale-header">
-                        <button class="k-icon-btn" (click)="closeScale()">
-                            <mat-icon>arrow_back</mat-icon>
-                        </button>
-                        <div class="scale-header-title">SCALE</div>
-
-                        <!-- Target Indicator -->
-                        <div *ngIf="targetWeight" class="scale-target-badge">
-                            <span class="scale-target-label">TARGET</span>
-                            <span class="scale-target-value">{{ targetWeight }}</span>
-                            <span class="scale-target-unit">{{ currentUnit }}</span>
-                        </div>
-                    </div>
-
-                    <!-- Main Weight Display -->
-                    <div class="scale-content">
-                        <!-- Progress Background Bar -->
-                        <div *ngIf="targetWeight" class="scale-progress-bar-container">
-                            <div class="scale-progress-fill" [style.width.%]="progressValue"></div>
-                        </div>
-
-                        <!-- Primary Weight (Grams) -->
-                        <div class="d-flex align-items-baseline justify-content-center w-100 position-relative"
-                            style="z-index: 2;">
-                            <span class="scale-weight-text">{{ weightInGrams | number:'1.0-0' }}</span>
-                            <span class="scale-unit-text">g</span>
-                        </div>
-
-                        <!-- Secondary Units Row -->
-                        <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
-                        <div class="scale-secondary-units">
-                            <div class="scale-secondary-unit">
-                                <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
-                                <span class="scale-secondary-label">oz</span>
-                            </div>
-                            <div class="scale-secondary-divider"></div>
-                            <div class="scale-secondary-unit">
-                                <span class="scale-secondary-value">{{ weightInLbsOz }}</span>
-                            </div>
-                        </div>
-
-                        <!-- Visual Guide for Target -->
-                        <div *ngIf="targetWeight" class="scale-percentage-text"
-                            [class.text-red-500]="progressValue > 105"
-                            [class.text-green-400]="progressValue >= 95 && progressValue <= 105"
-                            [class.text-blue-400]="progressValue < 95">
-                            {{ progressValue.toFixed(0) }}%
-                        </div>
-                    </div>
-
-                    <!-- Controls -->
-                    <div class="scale-controls-area">
-                        <button class="btn-scale-action btn-scale-tare" (click)="tareScale()">
-                            <mat-icon>restart_alt</mat-icon>
-                            <span>TARE</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- TIMERS -->
-                <div *ngIf="viewState === 'TIMERS'" class="timers-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="closeTimers()"><mat-icon>arrow_back</mat-icon></button>
-                    </div>
-
-                    <!-- View Content -->
-                    <div class="flex-1 overflow-y-auto px-2">
-
-                        <!-- Recipe Timers Section -->
-                        <ng-container *ngIf="selectedRecipe && recipeTimerActions.length > 0">
-                            <div class="text-gray-400 font-bold mb-2 fs-lg border-b border-gray-700 pb-1">RECIPE TIMERS
-                            </div>
-                            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px;"
-                                class="mb-6">
-                                <button *ngFor="let action of recipeTimerActions" class="k-btn accent"
-                                    style="min-height: 180px; border-color: orange; color: orange;"
-                                    (click)="startQuickAction(action)">
-                                    <div class="d-flex flex-column align-items-center" style="line-height:1.2">
-                                        <span class="fs-xs text-uppercase opacity-80 mb-1">{{ action.name }}</span>
-
-                                        <ng-container *ngIf="getTimerForAction(action) as activeT; else staticContent">
-                                            <span class="fs-2xl fw-bold text-k-warn pulse-text"
-                                                style="font-family: monospace;">{{
-                                                formatTimer(activeT.remainingSeconds)
-                                                }}</span>
-                                            <span class="fs-xs fw-bold text-k-warn">RUNNING</span>
-                                        </ng-container>
-                                        <ng-template #staticContent>
-                                            <span class="fs-2xl fw-bold">{{ action.value }}</span>
-                                        </ng-template>
-                                    </div>
-                                </button>
-                            </div>
-                        </ng-container>
-
-                        <!-- New Timer Button -->
-                        <button class="timer-new-btn" (click)="openTimerKeypad()">
-                            <mat-icon style="font-size: 36px; width: 36px; height: 36px;">add</mat-icon>
-                            NEW TIMER
-                        </button>
-
-                        <!-- Active Timers Section -->
-                        <div class="text-k-primary font-bold mb-2 fs-lg border-b border-k-primary pb-1"
-                            style="margin-top: 24px;" *ngIf="activeTimers.length > 0">ACTIVE</div>
-                    </div>
-
-                    <div class="active-timers-list">
-                        <div *ngIf="activeTimers.length === 0" class="text-center text-gray-400 mt-20">
-                            <mat-icon
-                                style="font-size: 80px; width: 80px; height: 80px; opacity: 0.15;">timer_off</mat-icon>
-                            <div style="font-size: 2rem; margin-top: 16px;">NO ACTIVE TIMERS</div>
-                        </div>
-
-                        <div *ngFor="let timer of activeTimers" class="timer-card"
-                            [class.urgent]="timer.remainingSeconds > 0 && timer.remainingSeconds < 30"
-                            [class.completed]="timer.remainingSeconds === 0">
-
-                            <!-- Timer name -->
-                            <div class="timer-label">{{ timer.name || 'Timer' }}</div>
-
-                            <!-- Spinner with centered time -->
-                            <div class="timer-spinner-container">
-                                <mat-progress-spinner
-                                    style="position: absolute; top: 0; left: 50%; transform: translateX(-50%);"
-                                    [mode]="'determinate'" [color]="timer.remainingSeconds === 0 ? 'warn' : 'accent'"
-                                    [value]="timer.remainingSeconds === 0 ? 100 : (timer.remainingSeconds / timer.totalSeconds) * 100"
-                                    [strokeWidth]="10" [diameter]="200">
-                                </mat-progress-spinner>
-                                <div class="timer-center-text">
-                                    <span class="timer-time">{{ formatTimer(timer.remainingSeconds) }}</span>
-                                    <span *ngIf="timer.remainingSeconds > 0" class="timer-total">
-                                        of {{ formatTimer(timer.totalSeconds) }}
-                                    </span>
-                                    <span *ngIf="timer.remainingSeconds === 0" class="timer-completed-label">
-                                        DONE
-                                    </span>
-                                </div>
-                            </div>
-
-                            <!-- Cancel button -->
-                            <button class="timer-cancel-btn" (click)="deleteTimer(timer.id)">
-                                <mat-icon style="font-size: 28px; width: 28px; height: 28px;">close</mat-icon>
-                                CANCEL
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- TIMER KEYPAD -->
-                <div *ngIf="viewState === 'TIMER_KEYPAD'" class="timers-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="closeTimerKeypad()"><mat-icon>arrow_back</mat-icon></button>
-                    </div>
-
-                    <div class="keypad-container">
-                        <!-- Display -->
-                        <div class="keypad-display">
-                            <span class="keypad-value">{{ keypadMinutes || '0' }}</span>
-                            <span class="keypad-unit">minutes</span>
-                        </div>
-
-                        <!-- Keypad Grid -->
-                        <div class="keypad-grid">
-                            <button *ngFor="let n of [1,2,3,4,5,6,7,8,9]" class="keypad-btn" (click)="keypadPress(n)">{{
-                                n
-                                }}</button>
-                            <button class="keypad-btn keypad-clear" (click)="keypadClear()">C</button>
-                            <button class="keypad-btn" (click)="keypadPress(0)">0</button>
-                            <button class="keypad-btn keypad-backspace" (click)="keypadBackspace()">
-                                <mat-icon>backspace</mat-icon>
-                            </button>
-                        </div>
-
-                        <!-- Start Button -->
-                        <button class="keypad-start-btn" [disabled]="!keypadMinutes || keypadMinutes === '0'"
-                            (click)="keypadStartTimer()">
-                            <mat-icon style="font-size: 32px; width: 32px; height: 32px;">timer</mat-icon>
-                            START TIMER
-                        </button>
-                    </div>
-                </div>
-
-                <!-- PHONE -->
-                <div *ngIf="viewState === 'PHONE'" class="phone-layout">
-                    <div class="back-btn-row">
-                        <button class="k-icon-btn" (click)="closePhone()"><mat-icon>arrow_back</mat-icon></button>
-                    </div>
-
-                    <div class="phone-display">
-                        <span class="phone-number">{{ dialNumber || '...' }}</span>
-                        <button class="k-icon-btn" style="border:none"
-                            (click)="clearDigit()"><mat-icon>backspace</mat-icon></button>
-                    </div>
-
-                    <!-- Quick Dials Ribbon -->
-                    <div class="flex gap-4 overflow-x-auto pb-2" *ngIf="pbxConfig?.extensions?.length">
-                        <button *ngFor="let ext of pbxConfig!.extensions"
-                            class="h-12 px-4 rounded-full border border-white/20 bg-white/5 whitespace-nowrap"
-                            (click)="dial(ext.number)">
-                            {{ ext.name }}
-                        </button>
-                    </div>
-
-                    <div class="dial-pad">
-                        <button *ngFor="let d of ['1','2','3','4','5','6','7','8','9','*','0','#']" class="dial-btn"
-                            (click)="appendDigit(d)">{{d}}</button>
-                    </div>
-
-                    <button class="call-btn" (click)="dial(dialNumber)">
-                        <mat-icon style="font-size: 40px; width: 40px; height: 40px;">call</mat-icon>
-                    </button>
-                </div>
-
-                <!-- COOK -->
-                <app-kiosk-cook *ngIf="viewState === 'COOK' && selectedRecipe" [recipe]="selectedRecipe"
-                    [(step)]="cookStep" [timers]="sortedSidebarTimers" [asking]="askingInCook"
-                    [weighChoices]="showScaleOptions ? recipeScaleActions : null"
-                    (weigh)="weighForRecipe($event)" (closeWeigh)="showScaleOptions = false"
-                    (action)="onCookAction($event)">
-                    <app-kiosk-voice *ngIf="askingInCook" class="ask-panel" [autoListen]="true"
-                        examples="How much do I need? What temperature? Is that enough?"
-                        (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
-                </app-kiosk-cook>
-
-                <!-- Choosing a recipe -->
-                <div *ngIf="viewState === 'COOK' && !selectedRecipe" class="cook-layout">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <button class="k-icon-btn" (click)="closeCook()"><mat-icon>arrow_back</mat-icon></button>
-                    </div>
-
-                    <!-- Selection Mode -->
-                    <div *ngIf="!selectedRecipe && availableInstructions.length === 0"
-                        class="flex flex-col flex-1 gap-4 overflow-hidden mt-4">
-
-                        <!-- Scan Prompt (Compact Bar) -->
-                        <div
-                            class="h-24 shrink-0 rounded-2xl border-2 border-dashed border-white/20 bg-white/5 d-flex align-items-center justify-content-center gap-4">
-                            <mat-icon class="text-4xl text-k-primary animate-pulse">qr_code_scanner</mat-icon>
-                            <h3 class="fs-2xl fw-light text-k-dim">SCAN RECIPE OR PRODUCT</h3>
-                        </div>
-
-                        <!-- Upcoming Meals -->
-                        <div class="cook-column flex-1">
-                            <div class="cook-header">UPCOMING MEALS</div>
-                            <div class="flex-1 overflow-y-auto" style="padding: 16px;">
-                                <button *ngFor="let meal of upcomingMeals" class="meal-item"
-                                    (click)="selectUpcomingMeal(meal)">
-                                    <div>
-                                        <div class="text-lg text-k-accent fw-bold mb-1">{{ getMealDateLabel(meal.date) |
-                                            uppercase }}</div>
-                                        <div class="text-3xl fw-bold">{{ meal.displayTitle }}</div>
-                                    </div>
-                                    <mat-icon
-                                        style="font-size: 36px; width: 36px; height: 36px; opacity: 0.5;">chevron_right</mat-icon>
-                                </button>
-                                <div *ngIf="upcomingMeals.length === 0" class="p-8 text-center text-gray-500 text-2xl">
-                                    No
-                                    planned meals
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Instruction Multi-Select -->
-                    <div *ngIf="!selectedRecipe && availableInstructions.length > 0" class="flex-1 overflow-y-auto">
-                        <h2 class="fs-2xl fw-bold mb-4 text-center">Select Version</h2>
-                        <div class="instruction-grid">
-                            <button *ngFor="let instruction of availableInstructions" class="k-btn primary h-40"
-                                (click)="selectInstruction(instruction, activeMealPlanId || undefined)">
-                                <mat-icon>menu_book</mat-icon>
-                                <span class="text-2xl text-center">{{ (instruction.name || instruction.title) }}</span>
-                            </button>
-                        </div>
-                    </div>
-
-                </div>
-
-            </div>
-
-        </div> <!-- close kiosk-main -->
-
-        <!-- Timer Sidebar -->
-        <div *ngIf="showTimerSidebar" class="timer-sidebar" (click)="sidebarTimerClick()">
-            <div class="sidebar-header">
-                <mat-icon>timer</mat-icon>
-                <span>TIMERS</span>
-            </div>
-            <div class="sidebar-timers-list">
-                <div *ngFor="let timer of sortedSidebarTimers" class="sidebar-timer-item"
-                    [class.sidebar-urgent]="timer.remainingSeconds > 0 && timer.remainingSeconds < 30">
-                    <div class="sidebar-timer-name">{{ timer.name || 'Timer' }}</div>
-                    <div class="sidebar-timer-time" [class.sidebar-time-urgent]="timer.remainingSeconds < 30">
-                        {{ formatTimer(timer.remainingSeconds) }}
-                    </div>
-                    <div class="sidebar-timer-progress">
-                        <div class="sidebar-progress-fill"
-                            [style.width.%]="(timer.remainingSeconds / timer.totalSeconds) * 100"
-                            [class.fill-urgent]="timer.remainingSeconds < 30"
-                            [class.fill-warning]="timer.remainingSeconds >= 30 && timer.remainingSeconds < 60">
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div> <!-- close kiosk-body -->
-
-    <!-- LEFTOVERS MODAL -->
-    <div *ngIf="showLeftoverModal" class="scale-view-overlay leftover-overlay">
-
-        <!-- Header -->
-        <div class="leftover-header">
-            <button class="k-icon-btn"
-                (click)="leftoverState === 'OPTIONS' ? closeLeftovers() : backToLeftoverOptions()">
-                <mat-icon>arrow_back</mat-icon>
-            </button>
-            <div class="leftover-header-info">
-                <span class="leftover-header-title">LEFTOVERS</span>
-                <span class="leftover-header-recipe">{{ selectedRecipe?.title }}</span>
-            </div>
-            <div style="width: 72px;"></div>
-        </div>
-
-        <!-- ========== OPTIONS (Main View) ========== -->
-        <div *ngIf="leftoverState === 'OPTIONS'" class="leftover-body">
-
-            <!-- MODE TOGGLE -->
-            <div class="leftover-mode-toggle">
-                <button class="leftover-mode-btn" [class.active]="leftoverMode === 'QUANTITY'"
-                    (click)="leftoverMode !== 'QUANTITY' && toggleLeftoverMode()">
-                    <mat-icon>inventory_2</mat-icon>
-                    QUANTITY
-                </button>
-                <button class="leftover-mode-btn" [class.active]="leftoverMode === 'WEIGHT'"
-                    (click)="leftoverMode !== 'WEIGHT' && toggleLeftoverMode()">
-                    <mat-icon>scale</mat-icon>
-                    WEIGHT
-                </button>
-            </div>
-
-            <!-- VALUE DISPLAY -->
-            <div class="leftover-value-display"
-                (click)="leftoverMode === 'QUANTITY' ? openLeftoverQuantityPad() : openLeftoverWeigh()">
-                <div class="leftover-value-number" *ngIf="leftoverMode === 'QUANTITY'">
-                    {{ leftoverQuantity }}
-                </div>
-                <div class="leftover-value-number" *ngIf="leftoverMode === 'WEIGHT'">
-                    {{ leftoverWeight > 0 ? leftoverWeight : '---' }}
-                </div>
-                <div class="leftover-value-unit">
-                    {{ leftoverMode === 'QUANTITY' ? 'ITEMS' : 'GRAMS' }}
-                </div>
-                <div class="leftover-value-hint" *ngIf="leftoverMode === 'WEIGHT' && leftoverWeight === 0">
-                    TAP TO WEIGH
-                </div>
-                <div class="leftover-value-hint" *ngIf="leftoverMode === 'QUANTITY'">
-                    TAP TO CHANGE
-                </div>
-            </div>
-
-            <!-- EXPIRATION ROW -->
-            <button class="leftover-expiration-row" (click)="openLeftoverExpiration()">
-                <div class="leftover-exp-left">
-                    <mat-icon>calendar_today</mat-icon>
-                    <span>EXPIRATION</span>
-                </div>
-                <div class="leftover-exp-right">
-                    <span class="leftover-exp-value">{{ leftoverExpiration ? (leftoverExpiration | date:'mediumDate') :
-                        'None' }}</span>
-                    <mat-icon>chevron_right</mat-icon>
-                </div>
-            </button>
-
-            <!-- ACTION BUTTONS -->
-            <div class="leftover-actions">
-                <button class="leftover-action-btn leftover-create-only" (click)="saveLeftovers('NONE')">
-                    <mat-icon>check_circle</mat-icon>
-                    <span>CREATE ONLY</span>
-                </button>
-
-                <button *ngIf="leftoverMode === 'WEIGHT' || leftoverQuantity === 1"
-                    class="leftover-action-btn leftover-create-print" (click)="saveLeftovers('SINGLE')">
-                    <mat-icon>print</mat-icon>
-                    <div class="leftover-action-text">
-                        <span>CREATE & PRINT</span>
-                        <small>1 LABEL</small>
-                    </div>
-                </button>
-
-                <button *ngIf="leftoverMode === 'QUANTITY' && leftoverQuantity > 1"
-                    class="leftover-action-btn leftover-create-print" (click)="openLeftoverPrintPrompt()">
-                    <mat-icon>print</mat-icon>
-                    <div class="leftover-action-text">
-                        <span>CREATE & PRINT</span>
-                    </div>
-                </button>
-            </div>
-        </div>
-
-        <!-- ========== PRINT PROMPT ========== -->
-        <div *ngIf="leftoverState === 'PRINT_PROMPT'" class="leftover-print-prompt-body">
-            <div class="leftover-print-prompt-title">HOW MANY LABELS?</div>
-            <div class="leftover-print-prompt-grid">
-                <button class="leftover-print-prompt-btn leftover-print-prompt-single"
-                    (click)="saveLeftovers('SINGLE')">
-                    <mat-icon>print</mat-icon>
-                    <span class="leftover-print-prompt-count">1</span>
-                    <span class="leftover-print-prompt-label">LABEL</span>
-                </button>
-                <button class="leftover-print-prompt-btn leftover-print-prompt-multi"
-                    (click)="saveLeftovers('MATCH_QUANTITY')">
-                    <mat-icon>print</mat-icon>
-                    <span class="leftover-print-prompt-count">{{ leftoverQuantity }}</span>
-                    <span class="leftover-print-prompt-label">LABELS</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- ========== QUANTITY KEYPAD ========== -->
-        <div *ngIf="leftoverState === 'QUANTITY_PAD'" class="leftover-keypad-body">
-            <div class="keypad-container">
-                <!-- Display -->
-                <div class="keypad-display">
-                    <span class="keypad-value">{{ numpadValue || '0' }}</span>
-                    <span class="keypad-unit">items</span>
-                </div>
-
-                <!-- Keypad Grid -->
-                <div class="keypad-grid">
-                    <button *ngFor="let n of [1,2,3,4,5,6,7,8,9]" class="keypad-btn" (click)="numpadInput('' + n)">{{ n
-                        }}</button>
-                    <button class="keypad-btn keypad-clear" (click)="numpadValue = ''">C</button>
-                    <button class="keypad-btn" (click)="numpadInput('0')">0</button>
-                    <button class="keypad-btn keypad-backspace" (click)="numpadBackspace()">
-                        <mat-icon>backspace</mat-icon>
-                    </button>
-                </div>
-
-                <!-- Confirm Button -->
-                <button class="keypad-start-btn" [disabled]="!numpadValue || numpadValue === '0'"
-                    (click)="confirmLeftoverQuantity()">
-                    <mat-icon style="font-size: 32px; width: 32px; height: 32px;">check</mat-icon>
-                    CONFIRM QUANTITY
-                </button>
-            </div>
-        </div>
-
-        <!-- ========== WEIGH SCALE ========== -->
-        <div *ngIf="leftoverState === 'WEIGH'" class="leftover-scale-body">
-            <!-- Live Weight Display -->
-            <div class="leftover-scale-display">
-                <div class="leftover-scale-weight">{{ weightInGrams | number:'1.0-0' }}</div>
-                <div class="leftover-scale-unit">g</div>
-                <!-- Secondary Units -->
-                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
-                <div class="scale-secondary-units" style="margin-top: 8px;">
-                    <div class="scale-secondary-unit">
-                        <span class="scale-secondary-value">{{ weightInOz | number:'1.0-1' }}</span>
-                        <span class="scale-secondary-label">oz</span>
-                    </div>
-                    <div class="scale-secondary-divider"></div>
-                    <div class="scale-secondary-unit">
-                        <span class="scale-secondary-value">{{ weightInLbsOz }}</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Scale Controls -->
-            <div class="leftover-scale-controls">
-                <button class="leftover-scale-btn leftover-scale-tare" (click)="tareScale()">
-                    <mat-icon>restart_alt</mat-icon>
-                    <span>TARE</span>
-                </button>
-                <button class="leftover-scale-btn leftover-scale-capture" (click)="captureLeftoverWeight()">
-                    <mat-icon>check_circle</mat-icon>
-                    <span>CAPTURE</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- ========== EXPIRATION SELECTOR ========== -->
-        <div *ngIf="leftoverState === 'EXPIRATION'" class="leftover-expiration-body">
-            <div class="leftover-exp-grid">
-                <button class="leftover-exp-btn" (click)="setLeftoverExpiration('4d')">
-                    <span class="leftover-exp-btn-val">4</span>
-                    <span class="leftover-exp-btn-label">DAYS</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setLeftoverExpiration('1w')">
-                    <span class="leftover-exp-btn-val">1</span>
-                    <span class="leftover-exp-btn-label">WEEK</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setLeftoverExpiration('2w')">
-                    <span class="leftover-exp-btn-val">2</span>
-                    <span class="leftover-exp-btn-label">WEEKS</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setLeftoverExpiration('6m')">
-                    <span class="leftover-exp-btn-val">6</span>
-                    <span class="leftover-exp-btn-label">MONTHS</span>
-                </button>
-                <button class="leftover-exp-btn leftover-exp-none" (click)="setLeftoverExpiration('none')">
-                    <mat-icon>block</mat-icon>
-                    <span class="leftover-exp-btn-label">NONE</span>
-                </button>
-            </div>
-        </div>
-
-    </div>
-
-    <!-- PREP MODAL -->
-    <div *ngIf="showPrepModal" class="scale-view-overlay leftover-overlay">
-        <div class="leftover-header">
-            <button class="k-icon-btn"
-                (click)="prepState === 'OPTIONS' ? closePrep() : backToPrepOptions()">
-                <mat-icon>arrow_back</mat-icon>
-            </button>
-            <div class="leftover-header-info">
-                <span class="leftover-header-title">PREP (FREEZE)</span>
-                <span class="leftover-header-recipe">{{ selectedRecipe?.title }}</span>
-            </div>
-            <div style="width: 72px;"></div>
-        </div>
-
-        <div *ngIf="prepState === 'OPTIONS'" class="leftover-body">
-            <div class="leftover-mode-toggle">
-                <button class="leftover-mode-btn" [class.active]="prepMode === 'QUANTITY'"
-                    (click)="prepMode !== 'QUANTITY' && togglePrepMode()">
-                    <mat-icon>inventory_2</mat-icon>
-                    QUANTITY
-                </button>
-                <button class="leftover-mode-btn" [class.active]="prepMode === 'WEIGHT'"
-                    (click)="prepMode !== 'WEIGHT' && togglePrepMode()">
-                    <mat-icon>scale</mat-icon>
-                    WEIGHT
-                </button>
-            </div>
-
-            <div class="leftover-value-display"
-                (click)="prepMode === 'QUANTITY' ? openPrepQuantityPad() : openPrepWeigh()">
-                <div class="leftover-value-number" *ngIf="prepMode === 'QUANTITY'">
-                    {{ prepQuantity }}
-                </div>
-                <div class="leftover-value-number" *ngIf="prepMode === 'WEIGHT'">
-                    {{ prepWeight > 0 ? prepWeight : '---' }}
-                </div>
-                <div class="leftover-value-unit">
-                    {{ prepMode === 'QUANTITY' ? 'ITEMS' : 'GRAMS' }}
-                </div>
-                <div class="leftover-value-hint" *ngIf="prepMode === 'WEIGHT' && prepWeight === 0">
-                    TAP TO WEIGH
-                </div>
-                <div class="leftover-value-hint" *ngIf="prepMode === 'QUANTITY'">
-                    TAP TO CHANGE
-                </div>
-            </div>
-
-            <button class="leftover-expiration-row" (click)="openPrepExpiration()">
-                <div class="leftover-exp-left">
-                    <mat-icon>calendar_today</mat-icon>
-                    <span>EXPIRATION</span>
-                </div>
-                <div class="leftover-exp-right">
-                    <span class="leftover-exp-value">{{ prepExpiration ? (prepExpiration | date:'mediumDate') :
-                        'None' }}</span>
-                    <mat-icon>chevron_right</mat-icon>
-                </div>
-            </button>
-
-            <div class="leftover-actions">
-                <button class="leftover-action-btn leftover-create-only" (click)="savePrep('NONE')">
-                    <mat-icon>check_circle</mat-icon>
-                    <span>CREATE ONLY</span>
-                </button>
-
-                <button *ngIf="prepMode === 'WEIGHT' || prepQuantity === 1"
-                    class="leftover-action-btn leftover-create-print" (click)="savePrep('SINGLE')">
-                    <mat-icon>print</mat-icon>
-                    <div class="leftover-action-text">
-                        <span>CREATE & PRINT</span>
-                        <small>1 LABEL</small>
-                    </div>
-                </button>
-
-                <button *ngIf="prepMode === 'QUANTITY' && prepQuantity > 1"
-                    class="leftover-action-btn leftover-create-print" (click)="openPrepPrintPrompt()">
-                    <mat-icon>print</mat-icon>
-                    <div class="leftover-action-text">
-                        <span>CREATE & PRINT</span>
-                    </div>
-                </button>
-            </div>
-        </div>
-
-        <div *ngIf="prepState === 'PRINT_PROMPT'" class="leftover-print-prompt-body">
-            <div class="leftover-print-prompt-title">HOW MANY LABELS?</div>
-            <div class="leftover-print-prompt-grid">
-                <button class="leftover-print-prompt-btn leftover-print-prompt-single"
-                    (click)="savePrep('SINGLE')">
-                    <mat-icon>print</mat-icon>
-                    <span class="leftover-print-prompt-count">1</span>
-                    <span class="leftover-print-prompt-label">LABEL</span>
-                </button>
-                <button class="leftover-print-prompt-btn leftover-print-prompt-multi"
-                    (click)="savePrep('MATCH_QUANTITY')">
-                    <mat-icon>print</mat-icon>
-                    <span class="leftover-print-prompt-count">{{ prepQuantity }}</span>
-                    <span class="leftover-print-prompt-label">LABELS</span>
-                </button>
-            </div>
-        </div>
-
-        <div *ngIf="prepState === 'QUANTITY_PAD'" class="leftover-keypad-body">
-            <div class="keypad-container">
-                <div class="keypad-display">{{ numpadValue || '0' }}</div>
-                <div class="keypad-grid">
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '1'">1</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '2'">2</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '3'">3</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '4'">4</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '5'">5</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '6'">6</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '7'">7</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '8'">8</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '9'">9</button>
-                    <button class="keypad-btn keypad-clear" (click)="numpadValue = ''">C</button>
-                    <button class="keypad-btn" (click)="numpadValue = numpadValue + '0'">0</button>
-                    <button class="keypad-btn keypad-enter" (click)="confirmPrepQuantity()">✓</button>
-                </div>
-            </div>
-        </div>
-
-        <div *ngIf="prepState === 'WEIGH'" class="leftover-scale-body">
-            <div class="leftover-scale-display">
-                <div class="leftover-scale-value">{{ currentWeight > 0 ? currentWeight : '---' }}</div>
-                <div class="leftover-scale-unit">GRAMS</div>
-                <div class="scale-status" [class.ready]="scaleStable" [class.problem]="scaleProblem">{{ scaleStatus }}</div>
-            </div>
-            <button class="leftover-scale-btn leftover-scale-capture" (click)="capturePrepWeight()">
-                <mat-icon>check_circle</mat-icon>
-                <span>CAPTURE</span>
-            </button>
-        </div>
-
-        <div *ngIf="prepState === 'EXPIRATION'" class="leftover-expiration-body">
-            <div class="leftover-exp-grid">
-                <button class="leftover-exp-btn" (click)="setPrepExpiration('3m')">
-                    <span class="leftover-exp-btn-val">3</span>
-                    <span class="leftover-exp-btn-label">MONTHS</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setPrepExpiration('6m')">
-                    <span class="leftover-exp-btn-val">6</span>
-                    <span class="leftover-exp-btn-label">MONTHS</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setPrepExpiration('1y')">
-                    <span class="leftover-exp-btn-val">1</span>
-                    <span class="leftover-exp-btn-label">YEAR</span>
-                </button>
-                <button class="leftover-exp-btn" (click)="setPrepExpiration('2y')">
-                    <span class="leftover-exp-btn-val">2</span>
-                    <span class="leftover-exp-btn-label">YEARS</span>
-                </button>
-                <button class="leftover-exp-btn leftover-exp-none" (click)="setPrepExpiration('none')">
-                    <mat-icon>block</mat-icon>
-                    <span class="leftover-exp-btn-label">NONE</span>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Footer -->
-    <div *ngIf="!ownsScreen" class="footer">
-        <span class="font-bold tracking-widest uppercase">{{ pantryName }}</span>
-        <span class="ms-3 text-white/30 font-mono text-sm">v{{ appVersion }}</span>
-
-        <span class="connection-status" [class.offline]="!isOnline">
-            <mat-icon *ngIf="scannerClaimedBy === 'Me'"
-                class="align-bottom text-red-500 mr-2">qr_code_scanner</mat-icon>
-            {{ isOnline ? 'ONLINE' : 'OFFLINE' }}
+<div class="kiosk">
+
+    <!-- Running timers, in the corner of every screen that isn't about them -->
+    <ng-template #running>
+        <span class="chip" *ngFor="let timer of sortedSidebarTimers.slice(0, 2)">
+            <span>{{ timer.name || 'Timer' }}</span><b>{{ formatTimer(timer.remainingSeconds) }}</b>
         </span>
+    </ng-template>
 
-        <span class="font-mono text-gray-500">{{ currentDateTime }}</span>
-        <button mat-button class="ml-4 opacity-50 hover:opacity-100" (click)="exitKiosk()">EXIT</button>
-    </div>
-
-    <!-- EXPIRED TIMER OVERLAY -->
-    <div *ngIf="expiredTimer" class="expired-timer-overlay" (click)="dismissExpiredTimer()">
-        <div class="expired-timer-content">
-            <mat-icon class="expired-timer-icon">timer_off</mat-icon>
-            <h1 class="expired-timer-title">{{ expiredTimer.name || 'Timer' }}</h1>
-            <div class="expired-timer-duration">
-                <span class="expired-timer-duration-label">TOTAL DURATION</span>
-                <span class="expired-timer-duration-value">{{ formatTimer(expiredTimer.totalSeconds) }}</span>
-            </div>
-            <div class="expired-timer-done">TIME'S UP!</div>
-            <div class="expired-timer-dismiss">TAP ANYWHERE TO DISMISS</div>
+    <!-- What was scanned, or what to scan -->
+    <ng-template #scanning let-prompt="prompt">
+        <div class="lead" *ngIf="!lastScan">
+            <mat-icon>qr_code_scanner</mat-icon>
+            <h2 class="name">{{ prompt }}</h2>
         </div>
-    </div>
+        <div class="lead" *ngIf="lastScan" [class.problem]="lastScan.type === 'error'">
+            <mat-icon>{{ lastScan.type === 'success' ? 'check' : lastScan.type === 'error' ? 'error' : 'hourglass_top' }}</mat-icon>
+            <h2 class="name" [ngClass]="nameSize(lastScan.title)">{{ lastScan.title }}</h2>
+            <p>{{ lastScan.type === 'info' ? status : lastScan.status }}</p>
+        </div>
+    </ng-template>
 
-    <!-- CALL OVERLAY (Keep mostly same but style) -->
-    <div *ngIf="incomingCall || (callState && callState.state !== 'DISCONNECTED')"
-        class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-        style="z-index: 10000; background: rgba(0,0,0,0.9);">
-        <div
-            class="bg-gray-900 border border-white/20 rounded-3xl p-10 flex flex-col items-center gap-8 shadow-2xl animate-pulse">
-            <div class="h-32 w-32 rounded-full bg-green-500/20 flex items-center justify-center animate-bounce">
-                <mat-icon class="text-6xl text-green-500 scale-[2]">phone_in_talk</mat-icon>
-            </div>
-            <div class="text-center">
-                <h2 class="text-4xl font-bold text-white mb-2">{{ incomingCall ? 'INCOMING CALL' : 'IN CALL' }}</h2>
-                <p class="text-2xl text-cyan-400">{{ incomingCall?.remote_uri || callState?.state }}</p>
-            </div>
+    <!-- The live weight -->
+    <ng-template #weight>
+        <div class="weight">
+            <div><b>{{ weightInGrams | number:'1.0-0' }}</b><span>g</span></div>
+            <p class="ounces">{{ weightInLbsOz }}</p>
+            <p [class.warn]="scaleProblem">{{ scaleStatus }}</p>
+        </div>
+    </ng-template>
 
-            <div class="flex gap-8">
-                <button *ngIf="incomingCall" class="call-btn bg-green-500 scale-125" (click)="answerCall()">
-                    <mat-icon>call</mat-icon>
+    <app-kiosk-home *ngIf="viewState === 'MAIN' && activeMode === 'NONE'" [timers]="sortedSidebarTimers"
+        [clock]="clock" [online]="isOnline" [message]="homeMessage" (open)="openFromHome($event)"></app-kiosk-home>
+
+    <!-- VOICE, when not asked from a recipe -->
+    <app-kiosk-voice *ngIf="viewState === 'VOICE'" class="ask-full" [autoListen]="true"
+        examples="Add something to the shopping list, open a recipe, start a timer, play music."
+        (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
+
+    <!-- FOOD -->
+    <section *ngIf="viewState === 'INVENTORY_MENU' && activeMode === 'NONE'" class="screen mint">
+        <header>
+            <button class="back" (click)="closeInventoryMenu()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Food</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="tiles">
+            <button class="tile" (click)="setMode('RESTOCK')">
+                <mat-icon>inventory_2</mat-icon>
+                <span><b>Add food</b><small>Scan groceries as you put them away</small></span>
+            </button>
+            <button class="tile" (click)="setMode('CONSUME')">
+                <mat-icon>restaurant</mat-icon>
+                <span><b>Use up</b><small>Scan what you finished, or weigh what is left</small></span>
+            </button>
+            <button class="tile" (click)="setMode('CHECK_STATUS')">
+                <mat-icon>search</mat-icon>
+                <span><b>Check</b><small>See how much there is and when it expires</small></span>
+            </button>
+        </div>
+    </section>
+
+    <!-- ADD FOOD -->
+    <section *ngIf="activeMode === 'RESTOCK'" class="screen mint">
+        <header>
+            <button class="back" (click)="pendingProduct ? cancelRestockItem() : finishAction()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Add food</h1>
+            <span class="note" *ngIf="addedCount">{{ addedCount }} added so far</span>
+            <ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+
+        <ng-container *ngIf="!pendingProduct">
+            <div class="body">
+                <ng-container *ngTemplateOutlet="scanning; context: { prompt: 'Scan something to add' }"></ng-container>
+            </div>
+            <footer><button class="main" (click)="finishAction()">Finish</button></footer>
+        </ng-container>
+
+        <ng-container *ngIf="pendingProduct">
+            <div class="body halves">
+                <div class="lead">
+                    <p>You scanned</p>
+                    <h2 class="name" [ngClass]="nameSize(pendingProduct.title)">{{ pendingProduct.title }}</h2>
+                </div>
+                <div class="rows">
+                    <button *ngIf="pendingProduct.trackCountBy === 'weight'" (click)="openRestockWeigh()">
+                        <span>Weight<b>{{ pendingQuantity ? pendingQuantity + ' g' : 'Not weighed' }}</b></span><u>{{ pendingQuantity ? 'Weigh again' : 'Weigh' }}</u>
+                    </button>
+                    <button *ngIf="pendingProduct.trackCountBy !== 'weight'" (click)="openRestockQuantity()">
+                        <span>How many<b>{{ pendingQuantity }}</b></span><u>Change</u>
+                    </button>
+                    <button (click)="openRestockExpiration()">
+                        <span>Expires<b>{{ dayName(pendingExpiration) }}</b></span><u>Change</u>
+                    </button>
+                </div>
+            </div>
+            <footer class="add">
+                <button (click)="cancelRestockItem()" [disabled]="saving">Skip this</button>
+                <button (click)="finishRestockSession()" [disabled]="saving || !pendingQuantity">Add and finish</button>
+                <button *ngIf="pendingQuantity" class="main" (click)="confirmRestockItem()" [disabled]="saving">
+                    <mat-icon>check</mat-icon>Add, then scan the next one
                 </button>
-                <button class="call-btn bg-red-600 scale-125" (click)="hangupCall()">
-                    <mat-icon>call_end</mat-icon>
+                <button *ngIf="!pendingQuantity" class="main" (click)="openRestockWeigh()"><mat-icon>scale</mat-icon>Weigh it</button>
+            </footer>
+        </ng-container>
+    </section>
+
+    <!-- USE UP -->
+    <section *ngIf="activeMode === 'CONSUME'" class="screen mint">
+        <header>
+            <button class="back" (click)="consumeProduct ? cancelConsume() : finishAction()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Use up</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+
+        <ng-container *ngIf="!consumeProduct">
+            <div class="body">
+                <ng-container *ngTemplateOutlet="scanning; context: { prompt: 'Scan what you used up' }"></ng-container>
+            </div>
+            <footer><button class="main" (click)="finishAction()">Finish</button></footer>
+        </ng-container>
+
+        <div *ngIf="consumeProduct" class="body halves last">
+            <div class="lead">
+                <h2 class="name" [ngClass]="nameSize(consumeProduct.title)">{{ consumeProduct.title }}</h2>
+                <p>There was {{ consumeItemCurrentWeight }}</p>
+            </div>
+            <div class="tiles stacked">
+                <button class="tile" (click)="consumeUseAll()"><mat-icon>check</mat-icon><b>Used it all</b></button>
+                <button class="tile" (click)="openConsumeWeighRemaining()"><mat-icon>scale</mat-icon><b>Weigh what is left</b></button>
+            </div>
+        </div>
+    </section>
+
+    <!-- CHECK -->
+    <section *ngIf="activeMode === 'CHECK_STATUS'" class="screen mint">
+        <header>
+            <button class="back" (click)="finishAction()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Check</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div *ngIf="!checkStatusProduct" class="body last">
+            <div class="lead">
+                <mat-icon>qr_code_scanner</mat-icon>
+                <h2 class="name">{{ status === scanPrompt ? 'Scan something to check' : status }}</h2>
+            </div>
+        </div>
+        <div *ngIf="checkStatusProduct" class="body check last">
+            <h2 class="name" [ngClass]="nameSize(checkStatusProduct.title)">{{ checkStatusProduct.title }}</h2>
+            <div class="facts">
+                <div><span>In stock</span><b>{{ checkStatusTotalQty | number:'1.0-1' }}<small *ngIf="checkStatusProduct.trackCountBy === 'weight'"> g</small></b></div>
+                <div [class.soon]="isExpiringSoon() && !isExpired()" [class.expired]="isExpired()">
+                    <span>{{ isExpired() ? 'Expired' : checkStatusIsStockScan ? 'Use this one by' : 'Use the next one by' }}</span>
+                    <b>{{ checkStatusTotalQty || checkStatusIsStockScan ? dayName(relevantExpDate, true) : 'None left' }}</b>
+                </div>
+            </div>
+            <div class="foot">
+                <span>Scan another item to check it</span>
+                <button *ngIf="checkStatusSourceRecipeId" class="main" (click)="viewRecipeFromCheckStatus(checkStatusSourceRecipeId)">
+                    <mat-icon>menu_book</mat-icon>Open the recipe
                 </button>
             </div>
         </div>
-    </div>
+    </section>
+
+    <!-- TIMERS -->
+    <section *ngIf="viewState === 'TIMERS'" class="screen coral">
+        <header>
+            <button class="back" (click)="closeTimers()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Timers</h1>
+        </header>
+        <div class="body timers last">
+            <div class="left">
+                <div class="list" [class.many]="sortedSidebarTimers.length > (idleRecipeTimers.length ? 1 : 2)">
+                    <div class="timer" *ngFor="let timer of sortedSidebarTimers; trackBy: byId">
+                        <div>
+                            <span class="what">{{ timer.name || 'Timer' }}</span>
+                            <b>{{ formatTimer(timer.remainingSeconds) }}</b>
+                            <span class="of">of {{ formatTimer(timer.totalSeconds) }}</span>
+                        </div>
+                        <button (click)="removeTimer(timer.id)" [attr.aria-label]="'Cancel ' + (timer.name || 'timer')"><mat-icon>close</mat-icon></button>
+                        <i><i [style.width.%]="timer.remainingSeconds / timer.totalSeconds * 100"></i></i>
+                    </div>
+                    <p class="empty" *ngIf="!sortedSidebarTimers.length">No timers running</p>
+                </div>
+                <div class="suggested" *ngIf="idleRecipeTimers.length">
+                    <span>From the recipe</span>
+                    <div><button *ngFor="let action of idleRecipeTimers" (click)="startQuickAction(action)">{{ action.name }}<b>{{ minutesText(action.value) }}</b></button></div>
+                </div>
+            </div>
+            <div class="entry">
+                <div class="value"><span>New timer</span><span><b>{{ keypadMinutes || '0' }}</b> min</span></div>
+                <app-kiosk-keypad [(value)]="keypadMinutes"></app-kiosk-keypad>
+                <button class="main" (click)="keypadStartTimer()" [disabled]="!keypadMinutes"><mat-icon>timer</mat-icon>Start</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- SCALE -->
+    <section *ngIf="viewState === 'SCALE'" class="screen sky" [class.aiming]="targetWeight" [class.enough]="targetLeft === 0"
+        [class.over]="targetLeft !== null && targetLeft < 0">
+        <div class="fill" *ngIf="targetWeight" [style.height.%]="progressValue"></div>
+        <header>
+            <button class="back" (click)="closeScale()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Scale</h1>
+            <span class="note" *ngIf="targetWeight">{{ targetName }}<br>needs {{ targetWeight }} g</span>
+            <ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body centre">
+            <ng-container *ngTemplateOutlet="weight"></ng-container>
+            <p class="togo" *ngIf="targetLeft !== null">{{ targetText }}</p>
+        </div>
+        <footer>
+            <button [class.main]="!selectedRecipe" (click)="tareScale()">Set to zero</button>
+            <button *ngIf="selectedRecipe" class="main" (click)="closeScale()">Back to recipe</button>
+        </footer>
+    </section>
+
+    <!-- LABELS -->
+    <section *ngIf="viewState === 'LABELS'" class="screen grey">
+        <header>
+            <button class="back" (click)="closeLabels()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Labels</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body labels">
+            <div class="kinds">
+                <button *ngFor="let kind of labelKinds" [class.on]="labelKind === kind" [attr.aria-pressed]="labelKind === kind" (click)="labelKind = kind">{{ kind }}</button>
+            </div>
+            <div class="make">
+                <div class="preview">
+                    <!-- As the printer lays it out (print_label.py) -->
+                    <div *ngIf="labelSizeCode !== '23mm'"><b>{{ labelDate | date:'yyyy-MM-dd' }}</b><span>{{ labelKind }}</span></div>
+                    <div *ngIf="labelSizeCode === '23mm'" class="square"><b>{{ labelDate | date:'MMM d' }}<br>{{ labelDate | date:'yyyy' }}</b><span>{{ labelKind }}</span></div>
+                </div>
+                <div class="options">
+                    <button [class.on]="!labelDay" [attr.aria-pressed]="!labelDay" (click)="labelDay = null">Today</button>
+                    <button [class.on]="labelDay" [attr.aria-pressed]="!!labelDay" (click)="openLabelDay()">{{ labelDay ? dayName(labelDay) : 'Another day' }}</button>
+                    <div class="copies">
+                        <button (click)="labelCopies = labelCopies - 1" [disabled]="labelCopies <= 1" aria-label="Fewer copies"><mat-icon>remove</mat-icon></button>
+                        <span><b>{{ labelCopies }}</b>{{ labelCopies === 1 ? 'copy' : 'copies' }}</span>
+                        <button (click)="labelCopies = labelCopies + 1" [disabled]="labelCopies >= 99" aria-label="More copies"><mat-icon>add</mat-icon></button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <footer><button class="main" (click)="printLabel()" [disabled]="saving"><mat-icon>print</mat-icon>{{ saving ? 'Printing' : 'Print' }}</button></footer>
+    </section>
+
+    <!-- UTILITIES -->
+    <section *ngIf="viewState === 'UTILITIES'" class="screen white">
+        <header>
+            <button class="back" (click)="closeUtilities()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Utilities</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body utilities last">
+            <div class="actions">
+                <button (click)="printShoppingList()"><mat-icon>receipt_long</mat-icon>Print the shopping list</button>
+                <button *ngIf="pbxConfig?.enabled" (click)="openPhone()"><mat-icon>call</mat-icon>Phone</button>
+                <button (click)="exitKiosk()"><mat-icon>logout</mat-icon>Leave kiosk mode</button>
+            </div>
+            <div class="about">
+                <h2>This kiosk</h2>
+                <p><span>Pantry</span><span>{{ isOnline ? 'Online' : 'Offline' }}, {{ appVersion }}</span></p>
+                <p><span>Scale</span><span>{{ !bridge ? bridgeText : bridge.scales?.length ? 'Connected' : 'Not found' }}</span></p>
+                <p><span>Scanner</span><span>{{ scannerClaimedBy && scannerClaimedBy !== 'Me' ? 'In use by ' + scannerClaimedBy : bridge ? 'Ready' : bridgeText }}</span></p>
+                <p><span>Kiosk software</span><span>{{ bridge?.version || bridgeText }}</span></p>
+                <div class="tests">
+                    <button (click)="toggleMicTest()"><i *ngIf="micStream" [style.width.%]="micVolume"></i><mat-icon>mic</mat-icon><span>{{ micStream ? 'Say something, tap to stop' : 'Test the microphone' }}</span></button>
+                    <button (click)="testSpeaker()"><mat-icon>volume_up</mat-icon><span>Test the speaker</span></button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- PHONE -->
+    <section *ngIf="viewState === 'PHONE'" class="screen white">
+        <header>
+            <button class="back" (click)="openUtilities()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Phone</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body timers last">
+            <div class="people">
+                <button *ngFor="let ext of pbxConfig?.extensions" (click)="dial(ext.number)"><mat-icon>call</mat-icon>{{ ext.name }}</button>
+                <p class="empty" *ngIf="!pbxConfig?.extensions?.length">Dial a number</p>
+            </div>
+            <div class="entry">
+                <div class="value number"><b>{{ dialNumber }}</b><button (click)="dialNumber = dialNumber.slice(0, -1)" aria-label="Delete last digit"><mat-icon>backspace</mat-icon></button></div>
+                <app-kiosk-keypad [(value)]="dialNumber" [max]="15" [leadingZero]="true" [phone]="true"></app-kiosk-keypad>
+                <button class="main" (click)="dial(dialNumber)" [disabled]="!dialNumber"><mat-icon>call</mat-icon>Call</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- COOK -->
+    <app-kiosk-cook *ngIf="viewState === 'COOK' && selectedRecipe" [recipe]="selectedRecipe"
+        [(step)]="cookStep" [timers]="sortedSidebarTimers" [asking]="askingInCook"
+        [weighChoices]="showScaleOptions ? recipeScaleActions : null"
+        (weigh)="weighForRecipe($event)" (closeWeigh)="showScaleOptions = false"
+        (action)="onCookAction($event)">
+        <app-kiosk-voice *ngIf="askingInCook" class="ask-panel" [autoListen]="true"
+            examples="How much do I need? What temperature? Is that enough?"
+            (stateChange)="onVoiceState($event)" (closed)="closeVoice()"></app-kiosk-voice>
+    </app-kiosk-cook>
+
+    <!-- COOK: choosing a recipe -->
+    <section *ngIf="viewState === 'COOK' && !selectedRecipe" class="screen yellow">
+        <header>
+            <button class="back" (click)="closeCook()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>Cook</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body halves last">
+            <div class="lead">
+                <mat-icon>qr_code_scanner</mat-icon>
+                <h2 class="name" [ngClass]="nameSize(status)">{{ status }}</h2>
+                <p *ngIf="statusSubtext">{{ statusSubtext }}</p>
+                <button class="main" (click)="openVoice()"><mat-icon>mic</mat-icon>Ask for a recipe</button>
+            </div>
+            <div class="meals">
+                <ng-container *ngIf="!availableInstructions.length">
+                    <h2>Planned this week</h2>
+                    <div>
+                        <button *ngFor="let meal of upcomingMeals" (click)="selectUpcomingMeal(meal)"><span>{{ getMealDateLabel(meal.date) }}</span>{{ meal.displayTitle }}</button>
+                        <p *ngIf="!upcomingMeals.length">Nothing planned</p>
+                    </div>
+                </ng-container>
+                <ng-container *ngIf="availableInstructions.length">
+                    <h2>Which one?</h2>
+                    <div><button *ngFor="let choice of availableInstructions" (click)="selectInstruction(choice, activeMealPlanId || undefined)">{{ choice.name || choice.title }}</button></div>
+                </ng-container>
+            </div>
+        </div>
+    </section>
+
+    <!-- LEFTOVERS AND FREEZING, over the recipe -->
+    <section *ngIf="store" class="screen mint over">
+        <header>
+            <button class="back" (click)="store = null" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>{{ store.kind === 'leftovers' ? 'Leftovers' : 'Freeze' }}</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+        <div class="body halves">
+            <div class="lead"><h2 class="name" [ngClass]="nameSize(selectedRecipe?.title)">{{ selectedRecipe?.title }}</h2></div>
+            <div class="rows">
+                <button (click)="openStoreCount()">
+                    <span>How many<b>{{ store.grams ? 'By weight' : store.count }}</b></span><u>{{ store.grams ? 'Count instead' : 'Change' }}</u>
+                </button>
+                <button (click)="openStoreWeigh()">
+                    <span>Weight<b>{{ store.grams ? store.grams + ' g' : 'Not weighed' }}</b></span><u>{{ store.grams ? 'Weigh again' : 'Weigh' }}</u>
+                </button>
+                <button (click)="openStoreExpiration()"><span>Expires<b>{{ dayName(store.expires) }}</b></span><u>Change</u></button>
+            </div>
+        </div>
+        <footer>
+            <button (click)="saveStore(0)" [disabled]="saving">Save, no label</button>
+            <button [class.main]="store.grams || store.count === 1" (click)="saveStore(1)" [disabled]="saving"><mat-icon>print</mat-icon>Save and print 1 label</button>
+            <button *ngIf="!store.grams && store.count > 1" class="main" (click)="saveStore(store.count)" [disabled]="saving"><mat-icon>print</mat-icon>Save and print {{ store.count }}</button>
+        </footer>
+    </section>
+
+    <!-- HOW MANY, HOW HEAVY, WHICH DATE: asked over the screen that needs it -->
+    <section *ngIf="panel" class="screen over" [ngClass]="viewState === 'LABELS' ? 'grey' : 'mint'">
+        <header>
+            <button class="back" (click)="closePanel()" aria-label="Back"><mat-icon>arrow_back</mat-icon></button>
+            <h1>{{ panel.title }}</h1><ng-container *ngTemplateOutlet="running"></ng-container>
+        </header>
+
+        <div *ngIf="panel.kind === 'count' || panel.kind === 'date'" class="body halves last">
+            <div class="lead">
+                <h2 class="typed" *ngIf="panel.kind === 'count'">{{ panelDigits || '0' }}</h2>
+                <ng-container *ngIf="panel.kind === 'date'">
+                    <h2 class="typed date">{{ typedDateText }}</h2>
+                    <p>{{ panelDigits.length < 8 ? 'Month, day, year' : typedDate ? (typedDate | date:'EEEE, MMMM d') : 'That date doesn’t exist' }}</p>
+                </ng-container>
+            </div>
+            <div class="entry">
+                <app-kiosk-keypad [(value)]="panelDigits" [max]="panel.kind === 'date' ? 8 : 4" [leadingZero]="panel.kind === 'date'"></app-kiosk-keypad>
+                <button class="main" (click)="savePanel()" [disabled]="panel.kind === 'date' ? !typedDate : !panelDigits"><mat-icon>check</mat-icon>OK</button>
+            </div>
+        </div>
+
+        <ng-container *ngIf="panel.kind === 'weight'">
+            <div class="body centre"><ng-container *ngTemplateOutlet="weight"></ng-container></div>
+            <footer>
+                <button (click)="tareScale()">Set to zero</button>
+                <button class="main" (click)="savePanel()" [disabled]="isCapturing"><mat-icon>check</mat-icon>{{ isCapturing ? 'Waiting for it to settle' : 'Use this weight' }}</button>
+            </footer>
+        </ng-container>
+
+        <div *ngIf="panel.kind === 'expires'" class="body dates last" [class.four]="panel.choices.length > 4">
+            <button *ngFor="let choice of panel.choices" (click)="chooseDate(choice.date)">{{ choice.label }}<span>{{ dayName(choice.date) }}</span></button>
+            <button (click)="typeExpiration()">Another date</button>
+            <button (click)="chooseDate(null)">Doesn’t expire</button>
+        </div>
+    </section>
+
+    <!-- A TIMER IS UP -->
+    <button *ngIf="expiredTimer" class="alarm" (click)="dismissExpiredTimer()">
+        <span>Time’s up</span>
+        <b [ngClass]="nameSize(expiredTimer.name)">{{ expiredTimer.name || 'Timer' }}</b>
+        <span>Tap anywhere to stop</span>
+    </button>
+
+    <!-- PHONE CALL -->
+    <section *ngIf="incomingCall || (callState && callState.state !== 'DISCONNECTED')" class="screen call">
+        <div class="body centre">
+            <p>{{ incomingCall ? 'Incoming call' : callState?.state === 'CONFIRMED' ? 'On a call' : 'Calling' }}</p>
+            <h2 class="name">{{ callerName }}</h2>
+        </div>
+        <footer>
+            <button class="hangup" (click)="hangupCall()"><mat-icon>call_end</mat-icon>{{ incomingCall ? 'Decline' : 'Hang up' }}</button>
+            <button *ngIf="incomingCall" class="answer" (click)="answerCall()"><mat-icon>call</mat-icon>Answer</button>
+        </footer>
+    </section>
+</div>

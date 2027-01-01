@@ -63,7 +63,7 @@ mat-icon {
 .tile small {
     display: block;
     margin-top: calc(10 * var(--u));
-    font-size: calc(30 * var(--u));
+    font-size: calc(40 * var(--u));
     line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
@@ -71,6 +71,7 @@ mat-icon {
 }
 
 .cook { grid-row: span 2; background: #ffd23f; }
+.cook small { white-space: normal; }
 .cook mat-icon { font-size: calc(128 * var(--u)); }
 .cook b { font-size: calc(110 * var(--u)); }
 .food { background: #8fd3c1; }
@@ -110,7 +111,7 @@ mat-icon {
     gap: calc(32 * var(--u));
     padding: calc(18 * var(--u)) 0;
     border-top: 2px solid #e3e7ee;
-    font-size: calc(36 * var(--u));
+    font-size: calc(42 * var(--u));
     line-height: 1.2;
 }
 
@@ -135,12 +136,12 @@ mat-icon {
     align-items: center;
     gap: calc(24 * var(--u));
     padding: 0 calc(36 * var(--u));
-    font-size: calc(36 * var(--u));
+    font-size: calc(42 * var(--u));
 }
 
 .ask span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask mat-icon { font-size: calc(56 * var(--u)); }
-.soon { padding: 0 calc(32 * var(--u)); color: #ffd23f; font-size: calc(32 * var(--u)); white-space: nowrap; }
+.soon { padding: 0 calc(32 * var(--u)); color: #ffd23f; font-size: calc(40 * var(--u)); white-space: nowrap; }
 .more { padding: 0 calc(28 * var(--u)); display: flex; align-items: center; }
 
 .offline {
@@ -149,7 +150,7 @@ mat-icon {
     gap: calc(14 * var(--u));
     padding: 0 calc(24 * var(--u));
     color: #ffb4a0;
-    font-size: calc(32 * var(--u));
+    font-size: calc(40 * var(--u));
 }
 
 .clock {

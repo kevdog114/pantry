@@ -1,40 +1,42 @@
-import { Component, OnDestroy, OnInit, NgZone } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatCardModule } from '@angular/material/card';
-import { MatInputModule } from '@angular/material/input';
-import { MatChipsModule } from '@angular/material/chips';
-import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatNativeDateModule } from '@angular/material/core';
-import { FormsModule } from '@angular/forms';
 import { LabelService } from '../services/label.service';
 import { KioskService } from '../services/kiosk.service';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MAT_SNACK_BAR_DEFAULT_OPTIONS, MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { HttpClient } from '@angular/common/http';
 import { EnvironmentService } from '../services/environment.service';
 import { HardwareBarcodeScannerService } from '../hardware-barcode-scanner.service';
 import { ProductListService } from '../components/product-list/product-list.service';
 import { TagsService } from '../tags.service';
 import { Product, ProductTags, StockItem } from '../types/product';
-import { firstValueFrom, interval, Subscription } from 'rxjs';
-import { MarkdownModule } from 'ngx-markdown';
+import { finalize, firstValueFrom, interval, Subscription } from 'rxjs';
 
-type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'PRINT_LABELS' | 'QUICK_LABEL' | 'SCALE' | 'COOK' | 'TIMERS' | 'TIMER_KEYPAD' | 'HARDWARE' | 'LABELS' | 'LABELS_CUSTOM_DATE' | 'LABELS_COPIES_KEYPAD' | 'VOICE';
 import { Recipe, RecipeQuickAction } from '../types/recipe';
 
 import { SocketService } from '../services/socket.service';
 import { KioskVoiceComponent } from './kiosk-voice/kiosk-voice.component';
 import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.component';
+import { KioskKeypadComponent } from './kiosk-keypad/kiosk-keypad.component';
 import { KioskCookComponent, CookAction } from './kiosk-cook/kiosk-cook.component';
 import { SipService, SipConfig, SipCallState, SipIncomingCall } from '../services/sip.service';
 import { SettingsService } from '../settings/settings.service';
 import { HardwareService } from '../services/hardware.service';
 import { SpeechPlaybackService } from '../services/speech-playback.service';
+import { AppUpdateService } from '../services/app-update.service';
 import { toDateString } from '../services/calendar-date';
+
+type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'TIMERS' | 'LABELS' | 'PHONE' | 'VOICE';
+
+interface DateChoice { label: string; date: Date; }
+
+type Panel = { title: string } & (
+    | { kind: 'count', save: (count: number) => void }
+    | { kind: 'weight', save: (grams: number) => void }
+    | { kind: 'date', save: (date: Date) => void }
+    | { kind: 'expires', choices: DateChoice[], save: (date: Date | null) => void }
+);
 
 @Component({
     selector: 'app-kiosk-page',
@@ -42,27 +44,22 @@ import { toDateString } from '../services/calendar-date';
     imports: [
         CommonModule,
         RouterModule,
-        MatButtonModule,
         MatIconModule,
-        MatCardModule,
         MatSnackBarModule,
-        MatProgressBarModule,
-        MatInputModule,
-        MatChipsModule,
-        MatDatepickerModule,
-        MatNativeDateModule,
-        FormsModule,
-        MarkdownModule,
-        MatProgressSpinnerModule,
         KioskVoiceComponent,
         KioskHomeComponent,
-        KioskCookComponent
+        KioskCookComponent,
+        KioskKeypadComponent
+    ],
+    providers: [
+        // At the top: the buttons people press next are along the bottom.
+        { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { verticalPosition: 'top', panelClass: 'kiosk-message' } },
+        MatSnackBar
     ],
     templateUrl: './kiosk-page.component.html',
     styleUrls: ['./kiosk-page.component.css']
 })
 export class KioskPageComponent implements OnInit, OnDestroy {
-    /** Drives the embedded assistant to start capturing when VOICE opens. */
     /** The Ask panel is open over the recipe. */
     askingInCook = false;
     /** Which step of the recipe is showing, from 0. */
@@ -70,6 +67,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     private voiceAnsweredAt = 0;
 
     // Status Section
+    readonly scanPrompt = 'Scan Barcode...'; // status while waiting for a scan
     status: string = 'Ready';
     statusSubtext: string = '';
     activeMode: 'NONE' | 'RESTOCK' | 'CONSUME' | 'CHECK_STATUS' = 'NONE';
@@ -80,48 +78,33 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     checkStatusStockItems: StockItem[] = [];
     checkStatusIsStockScan: boolean = false;
 
-    // Restock State
-    restockState: 'SCAN' | 'OPTIONS' | 'WEIGH' | 'EXPIRATION' | 'QUANTITY_PAD' = 'SCAN';
+    // Add food
     pendingProduct: Product | null = null;
     pendingExpiration: Date | null = null;
-    pendingQuantity: number = 1;
-    numpadValue: string = '';
+    /** How many, or grams; 0 while it still has to be weighed. */
+    pendingQuantity = 1;
+    addedCount = 0;
 
-    // Leftover State
-    leftoverState: 'OPTIONS' | 'WEIGH' | 'QUANTITY_PAD' | 'EXPIRATION' | 'PRINT_PROMPT' = 'OPTIONS';
-    leftoverQuantity: number = 1;
-    leftoverWeight: number = 0;
-    leftoverMode: 'QUANTITY' | 'WEIGHT' = 'QUANTITY';
-    leftoverExpiration: Date | null = null;
-    showLeftoverModal: boolean = false;
-
-    // Prep State
-    prepState: 'OPTIONS' | 'WEIGH' | 'QUANTITY_PAD' | 'EXPIRATION' | 'PRINT_PROMPT' = 'OPTIONS';
-    prepQuantity: number = 1;
-    prepWeight: number = 0;
-    prepMode: 'QUANTITY' | 'WEIGHT' = 'QUANTITY';
-    prepExpiration: Date | null = null;
-    showPrepModal: boolean = false;
-
-    // Inventory Edit State
-    inventoryState: 'SCAN' | 'DETAILS' | 'WEIGH' | 'QUANTITY' | 'EXPIRATION' | 'LOCATION' | 'OTHER_STOCK' = 'SCAN';
-    inventoryProduct: Product | null = null;
-    inventoryStockItems: StockItem[] = []; // All items for this product
-    inventorySelectedStockItem: StockItem | null = null;
-    inventoryLocations: any[] = []; // Cache locations
-
-    // Consume State (for weight-based partial use)
-    consumeState: 'SCAN' | 'WEIGHT_OPTIONS' | 'WEIGH_REMAINING' = 'SCAN';
+    // Use up: an item kept by weight, waiting to hear how much is left
     consumeProduct: Product | null = null;
     consumeTargetItem: StockItem | null = null;
+
+    /** Leftovers or a frozen batch being put away from the open recipe. */
+    store: { kind: 'leftovers' | 'freeze', count: number, grams: number, expires: Date | null } | null = null;
+
+    /** A question asked over the current screen. */
+    panel: Panel | null = null;
+    panelDigits = '';
+
+    /** Something is being saved or printed; a second tap would do it twice. */
+    saving = false;
 
     isOnline: boolean = false;
 
     // View State
-    viewState: ViewState | 'PHONE' = 'MAIN';
+    viewState: ViewState = 'MAIN';
 
     // Info Footer
-    pantryName = '';
     appVersion = '';
     currentDate: Date = new Date();
     timezone: string = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -130,25 +113,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     // Printer logic
     labelSizeCode: string = 'continuous';
 
-    // Quick Label Logic
-    quickLabelTypes: string[] = ['Prepared', 'Expires', 'Best By', 'Opened'];
-    quickLabelSelectedType: string = 'Prepared';
-    quickLabelDate: Date = new Date();
-
-    // Labels Feature (merged Presets + Quick Label)
-    labelActions: string[] = ['Prepared', 'Opened', 'Thawed', 'Frozen', 'Best by'];
-    labelSelectedAction: string = 'Prepared';
-    labelDayOptions: { label: string; value: string }[] = [
-        { label: 'Today', value: 'today' },
-        { label: 'Custom', value: 'custom' }
-    ];
-    labelSelectedDay: string = 'today';
-    labelCustomDateDigits: string = '';
-    labelCustomDateConfirmed: string = ''; // The formatted date string once confirmed
-
-    // Copies
-    labelCopies: number = 1;
-    labelCopiesKeypadValue: string = '';
+    labelKinds = ['Prepared', 'Opened', 'Thawed', 'Frozen', 'Best by'];
+    labelKind = 'Prepared';
+    /** null for today, whatever day that is when it prints. */
+    labelDay: Date | null = null;
+    labelCopies = 1;
 
     scannerClaimedBy: string | null = null;
     amIClaiming: boolean = false;
@@ -168,9 +137,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     private alarmInterval: any = null;
     private alarmContext: AudioContext | null = null;
     targetWeight: number | null = null;
-    showRecipeDetails: boolean = false;
+    targetName = '';
     activeMealPlanId: number | null | undefined = null;
-
 
     upcomingMeals: any[] = [];
     private timersSub: Subscription | null = null;
@@ -181,9 +149,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     audioContext: AudioContext | null = null;
     analyser: AnalyserNode | null = null;
     micFrameId: number | null = null;
-    bridgeVersion: string = '';
-    scaleInfo: any = null;
-    isLoadingBridgeVersion: boolean = false;
+    /** The program on the kiosk that runs the scale, scanner and printer; null if it doesn't answer. */
+    bridge: { version: string, scales?: unknown[] } | null = null;
+    bridgeText = '';
 
     constructor(
         private router: Router,
@@ -200,11 +168,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         private sipService: SipService,
         private settingsService: SettingsService,
         private hardwareService: HardwareService,
-        private speechPlayback: SpeechPlaybackService
+        private speechPlayback: SpeechPlaybackService,
+        private appUpdate: AppUpdateService
     ) { }
 
     ngOnInit(): void {
-        this.pantryName = this.env.siteName;
+        this.appUpdate.busy = () => this.inUse;
         this.appVersion = this.env.appVersion;
 
         // Load Timezone
@@ -303,7 +272,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             });
         }
 
-
         // Timer Polling - Replaced with WebSockets
         this.fetchTimers();
         this.timersSub = this.socketService.fromEvent('timers_updated').subscribe(() => {
@@ -311,13 +279,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         });
 
         // Global interval to fetch timers periodically (backup for socket)
-        setInterval(() => {
-            this.fetchTimers();
-        }, 10000);
+        this.pollTimer = setInterval(() => this.fetchTimers(), 10000);
 
         this.screenTimer = setInterval(() => this.reportScreen(), 500);
 
-        setInterval(() => {
+        this.tickTimer = setInterval(() => {
             // Local decrement for smoothness based on calculated end time if available
             const now = Date.now();
             this.activeTimers.forEach(t => {
@@ -337,7 +303,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     }
     ngOnDestroy(): void {
         if (this.timer) clearInterval(this.timer);
-        this.activeTimers.forEach(t => clearInterval(t.interval));
+        clearInterval(this.pollTimer);
+        clearInterval(this.tickTimer);
+        this.appUpdate.busy = null;
+        this.stopScaleRead();
+        this.stopMicTest();
         this.hardwareScanner.setCustomHandler(null);
         if (this.timersSub) this.timersSub.unsubscribe();
         if (this.screenTimer) clearInterval(this.screenTimer);
@@ -352,10 +322,31 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     // ASSISTANT — what it knows about, and can do to, this screen
 
     private screenTimer: any;
+    private pollTimer: any;
+    private tickTimer: any;
     private connectedSub: Subscription | null = null;
     private pendingOpen: Subscription | null = null;
     /** What the server was last told; undefined when it has to be told again. */
     private reportedScreen: string | undefined;
+
+    private lastUsed = 0;
+
+    @HostListener('document:pointerdown')
+    onTouch() { this.lastUsed = Date.now(); }
+
+    /**
+     * Whether loading the page again would interrupt something. Screens left
+     * open and forgotten stop counting after a while, a recipe never does.
+     */
+    private get inUse(): boolean {
+        if (this.selectedRecipe || this.store || this.panel || this.pendingProduct || this.consumeProduct || this.saving) return true;
+        if (this.asking || this.speechPlayback.speaking || this.micStream) return true;
+        if (this.incomingCall || (this.callState && this.callState.state !== 'DISCONNECTED')) return true;
+        // A timer that ended during the reload would never ring.
+        if (this.expiredTimer || this.activeTimers.some(t => t.remainingSeconds < 30)) return true;
+        const quietMinutes = this.viewState === 'MAIN' && this.activeMode === 'NONE' ? 1 : 10;
+        return Date.now() - this.lastUsed < quietMinutes * 60_000;
+    }
 
     /** Tell the server which recipe is open, so "how much butter?" can be about it. */
     private reportScreen() {
@@ -383,7 +374,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     private openRecipeForAssistant(recipeId: number): { success: boolean, message?: string } {
         if (!recipeId) return { success: false, message: 'No recipe was given.' };
         // Leaving these would throw away what was entered.
-        if (this.activeMode !== 'NONE' || this.showLeftoverModal || this.showPrepModal) {
+        if (this.activeMode !== 'NONE' || this.store || this.panel) {
             return { success: false, message: 'The kitchen screen is in the middle of something else. Finish or close it first.' };
         }
 
@@ -416,18 +407,18 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     // ... (rest of methods)
 
-    // SIP Methods
     openPhone() {
         this.viewState = 'PHONE';
-        this.status = 'Quick Dial';
+        this.dialNumber = '';
     }
 
-    closePhone() {
-        this.viewState = 'MAIN';
-        this.status = 'Ready';
+    get callerName(): string {
+        const number = this.incomingCall?.remote_uri.match(/sips?:([^@>]+)/)?.[1] || this.incomingCall?.remote_uri || this.dialNumber;
+        return this.pbxConfig?.extensions?.find(e => e.number === number)?.name || number;
     }
 
     dial(number: string) {
+        this.dialNumber = number;
         const kIdStr = localStorage.getItem('kiosk_id');
         if (!kIdStr) return;
         this.sipService.dial(parseInt(kIdStr), number);
@@ -443,14 +434,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         const kIdStr = localStorage.getItem('kiosk_id');
         if (!kIdStr) return;
         this.sipService.answer(parseInt(kIdStr));
-    }
-
-    appendDigit(digit: string) {
-        this.dialNumber += digit;
-    }
-
-    clearDigit() {
-        this.dialNumber = this.dialNumber.slice(0, -1);
     }
 
     detectPrinterMedia() {
@@ -489,6 +472,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     private addToLog(title: string, status: string, type: 'success' | 'error' | 'info' = 'success') {
         this.lastScan = { title, status, type };
+        this.lastUsed = Date.now();
         this.sessionLog.unshift({ title, status, time: new Date(), type });
         // Keep log size manageable
         if (this.sessionLog.length > 50) this.sessionLog.pop();
@@ -502,14 +486,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.sessionLog = [];
         this.lastScan = null;
 
-        // Reset Sub-states
-        this.restockState = 'SCAN';
-        this.inventoryState = 'SCAN';
-        this.consumeState = 'SCAN';
         this.pendingProduct = null;
-        this.inventoryProduct = null;
-        this.inventoryStockItems = [];
-        this.inventorySelectedStockItem = null;
+        this.addedCount = 0;
         this.consumeProduct = null;
         this.consumeTargetItem = null;
         this.checkStatusProduct = null;
@@ -542,32 +520,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
     }
 
+    /** Back to the Food menu. */
     finishAction() {
         this.activeMode = 'NONE';
-        this.status = 'Inventory';
-        this.statusSubtext = '';
-        this.viewState = 'INVENTORY_MENU';
-        this.hardwareScanner.setCustomHandler(() => { });
-    }
-
-    async extendTimer(id: number, seconds: number) {
-        try {
-            await firstValueFrom(this.http.patch(`${this.env.apiUrl}/timers/${id}/extend`, { seconds }));
-            this.snackBar.open(`Added ${seconds / 60}m`, "Close", { duration: 2000 });
-            this.fetchTimers();
-        } catch (err) {
-            console.error("Failed to extend timer", err);
-        }
-    }
-
-    async restartTimer(id: number) {
-        try {
-            await firstValueFrom(this.http.patch(`${this.env.apiUrl}/timers/${id}/restart`, {}));
-            this.snackBar.open("Timer Restarted", "Close", { duration: 2000 });
-            this.fetchTimers();
-        } catch (err) {
-            console.error("Failed to restart timer", err);
-        }
+        this.pendingProduct = null;
+        this.consumeProduct = null;
+        this.openInventoryMenu();
     }
 
     async resolveBarcode(rawBarcode: string): Promise<{ product: Product | null, stockItem: StockItem | null }> {
@@ -611,7 +569,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         if (barcode.toLowerCase().startsWith('ha:')) {
             this.status = "Sent to Home Assistant";
             this.statusSubtext = barcode.substring(3);
-            this.addToLog("Home Assistant", barcode.substring(3), 'info');
+            this.addToLog("Home Assistant", barcode.substring(3), 'success');
             this.playSuccessSound();
             this.showTempStatus("Sent to Home Assistant", barcode.substring(3), 3000);
             return;
@@ -638,41 +596,35 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         // HOME ASSISTANT SCAN — handled by backend MQTT
         if (barcode.toLowerCase().startsWith('ha:')) {
-            this.addToLog("Home Assistant", barcode.substring(3), 'info');
+            this.addToLog("Home Assistant", barcode.substring(3), 'success');
             this.playSuccessSound();
             this.showTempStatus("Sent to Home Assistant", barcode.substring(3), 3000);
             return;
         }
 
-        // If we have a pending product in OPTIONS mode, save it first!
-        if (this.restockState === 'OPTIONS' && this.pendingProduct) {
-            await this.saveCurrentPendingItem();
+        // Scanning the next thing adds the one before it.
+        this.closePanel();
+        if (this.pendingProduct) {
+            if (!this.pendingQuantity) {
+                this.snackBar.open(`${this.pendingProduct.title} was not added: it still had to be weighed`, 'Close', { duration: 6000 });
+            } else if (!await this.saveCurrentPendingItem()) {
+                return;
+            }
         }
+        this.cancelRestockItem();
 
-        // Reset
-        this.restockState = 'SCAN';
-        this.pendingProduct = null;
-        this.pendingExpiration = null;
-        this.pendingQuantity = 1;
-        this.numpadValue = '';
-        this.stopScaleRead();
-
-        this.status = "Looking up product...";
-        this.lastScan = { title: 'Processing...', status: 'Looking up...', type: 'info' };
+        this.status = 'Checking the pantry';
+        this.lastScan = { title: 'Looking it up', status: '', type: 'info' };
 
         try {
             const { product, stockItem } = await this.resolveBarcode(barcode);
 
             if (product) {
-                // Intercept ALL products for Options (Weight or Quantity)
-                this.pendingProduct = product;
-
                 // Default Exp logic with Gemini Enhancement
                 let days = product.refrigeratorLifespanDays || product.pantryLifespanDays;
 
                 if (!days) {
-                    this.status = "Consulting AI...";
-                    this.statusSubtext = "Estimating Expiry...";
+                    this.status = `Working out how long ${product.title} keeps`;
 
                     try {
                         const geminiRes = await firstValueFrom(this.http.post<any>(this.env.apiUrl + "/gemini/product-details", {
@@ -692,25 +644,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                     }
                 }
 
-                if (!days) days = 365;
-
-                const today = new Date();
-                const defExp = new Date();
-                defExp.setDate(today.getDate() + days);
-                defExp.setHours(0, 0, 0, 0);
-                this.pendingExpiration = defExp;
-
-                this.restockState = 'OPTIONS';
-                this.status = "Item Options";
-                this.statusSubtext = product.title;
-                this.playSuccessSound();
-                return;
-
+                this.offerToAdd(product, days);
             } else {
                 // Not Found
                 if (barcode.toLowerCase().startsWith('sk-') || barcode.toLowerCase().startsWith('s2-')) {
-                    this.status = "Stock Item Not Found";
-                    this.addToLog("Stock Item Not Found", "", 'error');
+                    this.addToLog("That label isn't in the pantry", 'It was probably used up already', 'error');
                     this.playErrorSound();
                     return;
                 }
@@ -718,8 +656,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             }
         } catch (err) {
             console.error("Scan Error", err);
-            this.status = "Error processing scan.";
-            this.addToLog("Scan Error", "Failed to process", 'error');
+            this.addToLog("That didn't work", 'Scan it again', 'error');
             this.playErrorSound();
             setTimeout(() => this.status = "Scan Barcode...", 3000);
         }
@@ -730,13 +667,14 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         // HOME ASSISTANT SCAN — handled by backend MQTT
         if (barcode.toLowerCase().startsWith('ha:')) {
-            this.addToLog("Home Assistant", barcode.substring(3), 'info');
+            this.addToLog("Home Assistant", barcode.substring(3), 'success');
             this.playSuccessSound();
             this.showTempStatus("Sent to Home Assistant", barcode.substring(3), 3000);
             return;
         }
-        this.status = "Looking up product...";
-        this.lastScan = { title: 'Processing...', status: 'Looking up...', type: 'info' };
+        this.cancelConsume();
+        this.status = 'Checking the pantry';
+        this.lastScan = { title: 'Looking it up', status: '', type: 'info' };
 
         try {
             const { product, stockItem } = await this.resolveBarcode(barcode);
@@ -762,11 +700,9 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                 if (targetItem && targetItem.id) {
                     // Check if this is a weight-based item with partial use enabled
                     if (product.trackCountBy === 'weight' && targetItem.canPartialUse !== false) {
+                        if (this.activeMode !== 'CONSUME') return; // Left while it was being looked up
                         this.consumeProduct = product;
                         this.consumeTargetItem = targetItem;
-                        this.consumeState = 'WEIGHT_OPTIONS';
-                        this.status = "Consume Item";
-                        this.statusSubtext = product.title;
                         this.playSuccessSound();
                         return;
                     }
@@ -780,27 +716,20 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                     } else {
                         await firstValueFrom(this.productService.DeleteStock(targetItem.id));
                     }
-                    this.status = "1 Unit Consumed";
-                    this.statusSubtext = product.title;
-                    this.addToLog(product.title, "-1 Consumed", 'success');
+                    this.addToLog(product.title, '1 used up', 'success');
                     this.playSuccessSound();
                 } else {
-                    this.status = "Out of Stock";
-                    this.statusSubtext = product.title;
-                    this.addToLog(product.title, "Out of Stock", 'error');
+                    this.addToLog(product.title, 'There was none left in the pantry', 'error');
                     this.playErrorSound();
                 }
 
             } else {
-                this.status = "Product Not Found";
-                this.statusSubtext = "Try adding it in Restock";
-                this.addToLog("Product Not Found", "", 'error');
+                this.addToLog("That isn't in the pantry", 'Use Add food to add it', 'error');
                 this.playErrorSound();
             }
         } catch (err) {
             console.error("Scan Error", err);
-            this.status = "Error processing scan.";
-            this.addToLog("Scan Error", "Failed to process", 'error');
+            this.addToLog("That didn't work", 'Scan it again', 'error');
             this.playErrorSound();
             setTimeout(() => this.status = "Scan Barcode...", 3000);
         }
@@ -811,12 +740,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         // HOME ASSISTANT SCAN — handled by backend MQTT
         if (barcode.toLowerCase().startsWith('ha:')) {
-            this.addToLog("Home Assistant", barcode.substring(3), 'info');
+            this.addToLog("Home Assistant", barcode.substring(3), 'success');
             this.playSuccessSound();
             this.showTempStatus("Sent to Home Assistant", barcode.substring(3), 3000);
             return;
         }
-        this.status = "Checking Status...";
+        this.status = 'Looking it up';
         this.statusSubtext = "";
 
         // Reset
@@ -849,9 +778,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                 this.statusSubtext = product.title;
                 this.playSuccessSound();
             } else {
-                this.status = "Product Not Found";
-                this.statusSubtext = "";
-                this.showTempStatus("Product Not Found", "", 3000);
+                this.status = "That isn't in the pantry";
+                this.showTempStatus(this.status, '', 3000);
                 this.playErrorSound();
             }
         } catch (err) {
@@ -862,115 +790,70 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
     }
 
-    // Consume weight item actions
+    // Used something kept by weight
+    async consumeUseAll() {
+        const item = this.consumeTargetItem;
+        const product = this.consumeProduct;
+        if (!item || !product || this.saving) return;
+        const had = this.consumeItemCurrentWeight;
+        this.saving = true;
+        try {
+            await firstValueFrom(this.productService.DeleteStock(item.id!));
+            this.cancelConsume();
+            this.addToLog(product.title, `All ${had} used up`, 'success');
+            this.playSuccessSound();
+        } catch (e) {
+            this.failed('Could not save that', e);
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    openConsumeWeighRemaining() {
+        this.openPanel({ kind: 'weight', title: 'Weigh what is left', save: grams => this.saveConsumeRemaining(grams) });
+    }
+
+    private async saveConsumeRemaining(weight: number) {
+        const item = this.consumeTargetItem;
+        const product = this.consumeProduct;
+        if (!item || !product) return;
+
+        // More left than there was: take it as fully consumed.
+        if (weight >= item.quantity) return this.consumeUseAll();
+        this.saving = true;
+        try {
+            await firstValueFrom(this.productService.UpdateStock(item.id!, { ...item, quantity: weight }));
+            this.cancelConsume();
+            this.addToLog(product.title, `${Math.round(item.quantity - weight)} g used, ${weight} g left`, 'success');
+            this.playSuccessSound();
+        } catch (e) {
+            this.failed('Could not save that', e);
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    cancelConsume() {
+        this.closePanel();
+        this.consumeProduct = null;
+        this.consumeTargetItem = null;
+        this.status = this.scanPrompt;
+        this.statusSubtext = '';
+    }
+
+    private failed(message: string, error: unknown) {
+        console.error(message, error);
+        this.snackBar.open(message, 'Close', { duration: 4000 });
+        this.playErrorSound();
+    }
+
     get consumeItemCurrentWeight(): string {
         if (!this.consumeTargetItem) return '';
         const qty = this.consumeTargetItem.quantity;
         if (qty >= 1000) {
             return `${(qty / 1000).toFixed(2)} kg`;
         }
-        return `${qty}g`;
-    }
-
-    async consumeUseAll() {
-        if (!this.consumeTargetItem || !this.consumeProduct) return;
-        const item = this.consumeTargetItem;
-        const product = this.consumeProduct;
-
-        try {
-            await firstValueFrom(this.productService.DeleteStock(item.id!));
-            this.status = "Item Consumed";
-            this.statusSubtext = product.title;
-            this.addToLog(product.title, `Used all (${this.consumeItemCurrentWeight})`, 'success');
-            this.playSuccessSound();
-            this.consumeState = 'SCAN';
-            this.consumeProduct = null;
-            this.consumeTargetItem = null;
-            this.lastScan = { title: product.title, status: 'Used All', type: 'success' };
-            setTimeout(() => {
-                this.status = "Scan Barcode...";
-                this.statusSubtext = "";
-            }, 2000);
-        } catch (e) {
-            console.error("Failed to consume item", e);
-            this.playErrorSound();
-        }
-    }
-
-    openConsumeWeighRemaining() {
-        this.consumeState = 'WEIGH_REMAINING';
-        this.status = "Weigh Remaining";
-        this.statusSubtext = this.consumeProduct?.title || '';
-        this.startScaleRead();
-    }
-
-    backToConsumeOptions() {
-        this.stopScaleRead();
-        this.consumeState = 'WEIGHT_OPTIONS';
-        this.status = "Consume Item";
-        this.statusSubtext = this.consumeProduct?.title || '';
-    }
-
-    async captureConsumeRemaining() {
-        if (!this.consumeTargetItem || !this.consumeProduct) return;
-        const weight = await this.settledWeight();
-        if (weight === null) return;
-
-        const item = this.consumeTargetItem;
-        const product = this.consumeProduct;
-        const originalQty = item.quantity;
-
-        try {
-            if (weight >= originalQty) {
-                // Remaining weight >= original, treat as fully consumed
-                await firstValueFrom(this.productService.DeleteStock(item.id!));
-                this.addToLog(product.title, `Used all (${this.consumeItemCurrentWeight})`, 'success');
-                this.status = "Item Consumed";
-                this.statusSubtext = product.title;
-                this.lastScan = { title: product.title, status: 'Used All', type: 'success' };
-            } else {
-                // Update stock to remaining weight
-                await firstValueFrom(this.productService.UpdateStock(item.id!, {
-                    ...item,
-                    quantity: weight
-                }));
-                const usedAmount = originalQty - weight;
-                this.addToLog(product.title, `Used ${usedAmount}g (Remaining: ${weight}g)`, 'success');
-                this.status = "Stock Updated";
-                this.statusSubtext = `${usedAmount}g consumed`;
-                this.lastScan = { title: product.title, status: `${usedAmount}g Used`, type: 'success' };
-
-                // Update local reference
-                this.consumeTargetItem = { ...item, quantity: weight };
-            }
-
-            this.playSuccessSound();
-            this.stopScaleRead();
-            this.consumeState = 'SCAN';
-            this.consumeProduct = null;
-            this.consumeTargetItem = null;
-            setTimeout(() => {
-                this.status = "Scan Barcode...";
-                this.statusSubtext = "";
-            }, 2000);
-        } catch (e) {
-            console.error("Failed to update stock", e);
-            this.playErrorSound();
-        }
-    }
-
-    cancelConsume() {
-        this.stopScaleRead();
-        this.consumeState = 'SCAN';
-        this.consumeProduct = null;
-        this.consumeTargetItem = null;
-        this.status = "Scan Barcode...";
-        this.statusSubtext = "";
-    }
-
-    // Legacy inventory handler — delegates to check status
-    async handleInventoryBarcode(barcode: string) {
-        await this.handleCheckStatusBarcode(barcode);
+        return `${Math.round(qty)} g`;
     }
 
     get checkStatusTotalQty(): number {
@@ -992,215 +875,52 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
                 this.viewState = 'COOK';
                 this.activeMode = 'NONE';
-                this.showCookPrintMenu = false;
-                this.showTimerActions = false;
-                this.showScaleActions = false;
+                this.hardwareScanner.setCustomHandler(this.handleCookBarcode.bind(this));
 
                 this.selectInstruction(recipe);
             }
         } catch (e) {
             console.error("Failed to load recipe", e);
-            this.showTempStatus("Error Loading Recipe", "", 3000);
+            this.showTempStatus("The recipe did not open", "", 3000);
         }
     }
 
-    get checkStatusNextExpire(): Date | null {
-        if (this.checkStatusStockItems.length === 0) return null;
-        const d = this.checkStatusStockItems[0].expirationDate;
-        return d ? new Date(d) : null;
+    get relevantExpDate(): Date | null {
+        const item = this.checkStatusIsStockScan ? this.checkStatusStockItem : this.checkStatusStockItems[0];
+        return item?.expirationDate ? new Date(item.expirationDate) : null;
     }
 
     isExpiringSoon(): boolean {
-        const expDate = this.getRelevantExpDate();
-        if (!expDate) return false;
-        const now = new Date();
-        const diff = expDate.getTime() - now.getTime();
-        const days = diff / (1000 * 60 * 60 * 24);
-        return days <= 7;
+        const date = this.relevantExpDate;
+        return !!date && date.getTime() - Date.now() <= 7 * 24 * 60 * 60 * 1000;
     }
 
     isExpired(): boolean {
-        const expDate = this.getRelevantExpDate();
-        if (!expDate) return false;
         // Good through the end of the day on the label.
-        return toDateString(expDate) < toDateString(new Date());
+        const date = this.relevantExpDate;
+        return !!date && toDateString(date) < toDateString(new Date());
     }
 
-    private getRelevantExpDate(): Date | null {
-        if (this.checkStatusIsStockScan && this.checkStatusStockItem) {
-            return this.checkStatusStockItem.expirationDate ? new Date(this.checkStatusStockItem.expirationDate) : null;
-        }
-        return this.checkStatusNextExpire;
+    // WORDS AND SIZES
+
+    /** Today, Tomorrow, January 14; with the year once that could be misread. */
+    dayName(date: Date | null, short = false): string {
+        if (!date) return short ? 'No date' : 'Never';
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        if (toDateString(date) === toDateString(new Date())) return 'Today';
+        if (toDateString(date) === toDateString(tomorrow)) return 'Tomorrow';
+        const far = Math.abs(date.getTime() - Date.now()) > 300 * 24 * 60 * 60 * 1000;
+        return date.toLocaleDateString('en-US', { month: short || far ? 'short' : 'long', day: 'numeric', year: far ? 'numeric' : undefined });
     }
 
-    // --- INVENTORY ACTIONS ---
-
-    get inventoryTotalQty(): number {
-        return this.inventoryStockItems.reduce((acc, item) => acc + item.quantity, 0);
-    }
-
-    get inventoryNearestExp(): Date | null {
-        if (this.inventoryStockItems.length === 0) return null;
-        // sorted in handleInventoryBarcode
-        const d = this.inventoryStockItems[0].expirationDate;
-        return d ? new Date(d) : null;
-    }
-
-    printInventoryLabel() {
-        if (!this.inventorySelectedStockItem || !this.inventorySelectedStockItem.id) return;
-
-        this.snackBar.open("Printing...", "Close", { duration: 1500 });
-
-        this.labelService.printStockLabel(this.inventorySelectedStockItem.id, this.labelSizeCode).subscribe({
-            next: () => {
-                this.snackBar.open("Label Sent", "Close", { duration: 1500 });
-                this.playSuccessSound();
-            },
-            error: (err) => {
-                console.error("Print failed", err);
-                this.snackBar.open("Print Failed", "Close", { duration: 2000 });
-                this.playErrorSound();
-            }
-        });
-    }
-
-    // Scale / Weight
-    openInventoryWeight() {
-        this.inventoryState = 'WEIGH';
-        this.startScaleRead();
-    }
-
-    // Quantity
-    openInventoryQuantity() {
-        this.inventoryState = 'QUANTITY';
-        this.numpadValue = '';
-    }
-
-    // Expiration
-    openInventoryExpiration() {
-        this.inventoryState = 'EXPIRATION';
-    }
-
-    // Location
-    openInventoryLocation() {
-        this.status = "Loading Locations...";
-        this.http.get<any[]>(`${this.env.apiUrl}/locations`).subscribe({
-            next: (locs) => {
-                this.inventoryLocations = locs;
-                this.inventoryState = 'LOCATION';
-                this.status = "Select Location";
-            },
-            error: () => {
-                this.snackBar.open("Failed to load locations", "Close");
-                this.status = "Edit Inventory";
-            }
-        });
-    }
-
-    // Other Stock
-    openOtherStock() {
-        this.inventoryState = 'OTHER_STOCK';
-    }
-
-    selectOtherStock(item: StockItem) {
-        this.inventorySelectedStockItem = item;
-        this.inventoryState = 'DETAILS';
-    }
-
-    // Remove
-    removeInventoryItem() {
-        if (!this.inventorySelectedStockItem) return;
-        if (confirm("Are you sure you want to delete this item?")) {
-            this.http.delete(`${this.env.apiUrl}/stock-items/${this.inventorySelectedStockItem.id}`).subscribe(() => {
-                this.snackBar.open("Item Deleted", "Close", { duration: 2000 });
-
-                // Refresh
-                // Remove from local list
-                this.inventoryStockItems = this.inventoryStockItems.filter(i => i.id !== this.inventorySelectedStockItem?.id);
-
-                if (this.inventoryStockItems.length > 0) {
-                    this.inventorySelectedStockItem = this.inventoryStockItems[0];
-                    this.inventoryState = 'DETAILS';
-                } else {
-                    // Empty
-                    this.finishAction(); // Go back to scan
-                }
-                this.playSuccessSound();
-            });
-        }
-    }
-
-    // UPDATE HELPERS
-    backToInventoryDetails() {
-        this.stopScaleRead();
-        this.inventoryState = 'DETAILS';
-        this.status = "Edit Inventory";
-    }
-
-    async updateInventoryWeight() {
-        if (!this.inventorySelectedStockItem || this.currentWeight <= 0) return;
-
-        const payload = { ...this.inventorySelectedStockItem, quantity: this.currentWeight };
-        await this.updateStockItemGeneric(payload);
-        this.backToInventoryDetails();
-    }
-
-    async updateInventoryQuantity() {
-        const val = parseInt(this.numpadValue);
-        if (!this.inventorySelectedStockItem || isNaN(val) || val < 0) return; // Allow 0? maybe not.
-
-        const payload = { ...this.inventorySelectedStockItem, quantity: val };
-        await this.updateStockItemGeneric(payload);
-        this.backToInventoryDetails();
-    }
-
-    async setInventoryExpiration(val: string) {
-        if (!this.inventorySelectedStockItem) return;
-        const today = new Date();
-        let d: Date | null = new Date();
-        d.setHours(0, 0, 0, 0);
-
-        switch (val) {
-            case '4d': d.setDate(today.getDate() + 4); break;
-            case '1w': d.setDate(today.getDate() + 7); break;
-            case '2w': d.setDate(today.getDate() + 14); break;
-            case '6m': d.setMonth(today.getMonth() + 6); break;
-            case '1y': d.setFullYear(today.getFullYear() + 1); break;
-            case '2y': d.setFullYear(today.getFullYear() + 2); break;
-            case 'none': d = null; break;
-            default: d = null;
-        }
-
-        const payload = { ...this.inventorySelectedStockItem, expirationDate: d && toDateString(d) };
-        await this.updateStockItemGeneric(payload);
-        this.backToInventoryDetails();
-    }
-
-    async setInventoryLocation(locationId: number) {
-        if (!this.inventorySelectedStockItem) return;
-        const payload = { ...this.inventorySelectedStockItem, locationId: locationId };
-        await this.updateStockItemGeneric(payload);
-        this.backToInventoryDetails();
-    }
-
-    async updateStockItemGeneric(limitPayload: any) {
-        try {
-            await firstValueFrom(this.http.patch(`${this.env.apiUrl}/stock-items/${limitPayload.id}`, limitPayload));
-            this.snackBar.open("Updated", "Close", { duration: 1500 });
-
-            // Update local reference
-            if (this.inventorySelectedStockItem) {
-                Object.assign(this.inventorySelectedStockItem, limitPayload);
-            }
-            this.playSuccessSound();
-        } catch (e) {
-            console.error("Update failed", e);
-            this.playErrorSound();
-        }
+    /** Long names get smaller type, so they fit without being cut. */
+    nameSize(name = ''): string {
+        return name.length > 60 ? 'longest' : name.length > 28 ? 'long' : '';
     }
 
     async handleNewProduct(barcode: string) {
-        this.status = "Checking external sources...";
+        this.status = 'Not seen before, looking up the product';
 
         // OFF Lookup
         let offProductName: string = '';
@@ -1218,7 +938,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         const productName = offProductName || `Barcode ${barcode}`;
         const brand = offBrand;
 
-        this.status = "Consulting AI...";
+        this.status = 'Seeing if it is something we already keep';
 
         // Gemini Match Check — try to link to an existing product
         let matchId: number | null = null;
@@ -1255,21 +975,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
                         await firstValueFrom(this.productService.Update(updatePayload));
 
-                        this.pendingProduct = existingProduct;
-                        const today = new Date();
-                        const days = existingProduct.refrigeratorLifespanDays || 365;
-                        const defExp = new Date();
-                        defExp.setDate(today.getDate() + days);
-                        defExp.setHours(0, 0, 0, 0);
-                        this.pendingExpiration = defExp;
-                        this.pendingQuantity = 1;
-
-                        this.restockState = 'OPTIONS';
-                        this.status = "Item Options";
-                        this.statusSubtext = existingProduct.title;
-
-                        this.addToLog(existingProduct.title, "Linked - Select Options", 'info');
-                        this.playSuccessSound();
+                        this.offerToAdd(existingProduct, existingProduct.refrigeratorLifespanDays);
                         return;
                     } catch (linkErr) {
                         console.error("Failed to link to existing product", linkErr);
@@ -1285,7 +991,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         // CREATE NEW — attempt with Gemini barcode-details, with OFF fallback
         let details: any = null;
         try {
-            this.status = "Analyzing product details...";
+            this.status = 'Filling in the details';
             const detailsRes = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/gemini/barcode-details`, {
                 productName,
                 brand,
@@ -1303,9 +1009,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         // If we have NO usable title at all (no OFF data, no Gemini), give up
         if (!candidateTitle) {
-            this.status = "Unknown Product";
-            this.statusSubtext = "Not in OpenFoodFacts";
-            this.addToLog("Unknown Product", "Could not identify", 'error');
+            this.addToLog("I don't know that one", 'Add it from a phone or computer first', 'error');
             this.playErrorSound();
             setTimeout(() => this.status = "Scan Barcode...", 3000);
             return;
@@ -1353,27 +1057,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
             const createdProduct = await firstValueFrom(this.productService.Create(newProductPayload));
 
-            this.pendingProduct = createdProduct;
-            const today = new Date();
-            const days = createdProduct.refrigeratorLifespanDays || 365;
-            const defExp = new Date();
-            defExp.setDate(today.getDate() + days);
-            defExp.setHours(0, 0, 0, 0);
-            this.pendingExpiration = defExp;
-            this.pendingQuantity = 1;
-
-            this.restockState = 'OPTIONS';
-            this.status = "Item Options";
-            this.statusSubtext = createdProduct.title;
-            this.addToLog(createdProduct.title, isGenericTitle ? "Created from OpenFoodFacts" : "Created with AI", 'success');
-            this.playSuccessSound();
+            this.offerToAdd(createdProduct, createdProduct.refrigeratorLifespanDays);
             return;
 
         } catch (e) {
             console.error("Product creation failed", e);
-            this.status = "Failed to create product.";
-            this.statusSubtext = candidateTitle;
-            this.addToLog("Creation Failed", candidateTitle, 'error');
+            this.addToLog(candidateTitle, 'Could not be saved. Scan it again', 'error');
             this.playErrorSound();
             setTimeout(() => this.status = "Scan Barcode...", 3000);
         }
@@ -1411,158 +1100,148 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }), { defaultValue: null });
     }
 
-    // RESTOCK UI HELPERS
-    openRestockWeigh() {
-        this.restockState = 'WEIGH';
-        this.startScaleRead();
+    /** Ask how many and when it expires, before adding it. */
+    private offerToAdd(product: Product, days?: number | null) {
+        if (this.activeMode !== 'RESTOCK') return; // Left while it was being looked up
+        this.pendingProduct = product;
+        this.pendingQuantity = product.trackCountBy === 'weight' ? 0 : 1;
+        this.pendingExpiration = this.daysFromToday(days || 365);
+        this.lastScan = null;
+        this.playSuccessSound();
     }
 
-    openRestockExpiration() {
-        this.restockState = 'EXPIRATION';
+    private daysFromToday(days: number): Date {
+        const date = new Date();
+        date.setHours(0, 0, 0, 0);
+        date.setDate(date.getDate() + days);
+        return date;
+    }
+
+    private monthsFromToday(months: number): Date {
+        const date = this.daysFromToday(0);
+        const day = date.getDate();
+        date.setMonth(date.getMonth() + months);
+        if (date.getDate() !== day) date.setDate(0); // August 31 and 6 months is the end of February
+        return date;
+    }
+
+    openRestockWeigh() {
+        this.openPanel({ kind: 'weight', title: 'Weigh it', save: grams => this.pendingQuantity = grams });
     }
 
     openRestockQuantity() {
-        this.restockState = 'QUANTITY_PAD';
-        this.numpadValue = '';
+        this.openPanel({ kind: 'count', title: 'How many?', save: count => this.pendingQuantity = count });
+    }
+
+    openRestockExpiration() {
+        this.openPanel({
+            kind: 'expires', title: 'When does it expire?', save: date => this.pendingExpiration = date,
+            choices: [
+                { label: '4 days', date: this.daysFromToday(4) },
+                { label: '1 week', date: this.daysFromToday(7) },
+                { label: '2 weeks', date: this.daysFromToday(14) },
+                { label: '6 months', date: this.monthsFromToday(6) },
+                { label: '1 year', date: this.monthsFromToday(12) },
+                { label: '2 years', date: this.monthsFromToday(24) }
+            ]
+        });
     }
 
     cancelRestockItem() {
-        this.restockState = 'SCAN';
+        this.closePanel();
         this.pendingProduct = null;
-        this.pendingExpiration = null;
-        this.pendingQuantity = 1;
-        this.numpadValue = '';
-        this.status = 'Scan Barcode...';
+        this.status = this.scanPrompt;
         this.statusSubtext = '';
-        this.stopScaleRead();
     }
 
-    numpadInput(digit: string) {
-        if (this.numpadValue.length >= 4) return;
-        this.numpadValue += digit;
-    }
-
-    numpadBackspace() {
-        this.numpadValue = this.numpadValue.slice(0, -1);
-    }
-
-    numpadConfirm() {
-        const val = parseInt(this.numpadValue);
-        if (!isNaN(val) && val > 0) {
-            this.pendingQuantity = val;
-            this.backToRestockOptions();
-        } else {
-            this.backToRestockOptions();
-        }
-    }
-
-    backToRestockOptions() {
-        this.stopScaleRead();
-        this.restockState = 'OPTIONS';
-        this.status = "Item Options";
-    }
-
-    async saveCurrentPendingItem(): Promise<boolean> {
-        if (!this.pendingProduct) return false;
-
+    private async saveCurrentPendingItem(): Promise<boolean> {
+        const product = this.pendingProduct;
+        if (!product || !this.pendingQuantity || this.saving) return false;
+        this.saving = true;
         try {
-            const addedItem = await this.addStock(this.pendingProduct, this.pendingQuantity, this.pendingExpiration);
-
-            let expStr = "";
-            if (addedItem && addedItem.expirationDate) {
-                expStr = ` (Exp: ${this.formatDate(new Date(addedItem.expirationDate))})`;
-            }
-
-            this.addToLog(this.pendingProduct.title, `+${this.pendingQuantity} Unit(s) Added${expStr}`, 'success');
-            // Sound removed from here (Scan triggers sound or Label triggers sound)
-
-            this.showTempStatus("Added " + this.pendingQuantity + " Unit(s)", this.pendingProduct.title, 2000);
+            await this.addStock(product, this.pendingQuantity, this.pendingExpiration);
+            this.addedCount++;
+            const amount = product.trackCountBy === 'weight' ? `${this.pendingQuantity} g` : this.pendingQuantity;
+            const until = this.pendingExpiration ? `, good until ${this.dayName(this.pendingExpiration)}` : '';
+            this.addToLog(product.title, `${amount} added${until}`, 'success');
             return true;
-
         } catch (e) {
-            console.error("Failed to add stock", e);
-            this.snackBar.open("Failed to add stock", "Close");
-            this.playErrorSound();
+            this.failed(`${product.title} could not be added. Try again`, e);
             return false;
+        } finally {
+            this.saving = false;
         }
     }
 
     async confirmRestockItem() {
         if (await this.saveCurrentPendingItem()) {
+            this.playSuccessSound();
             this.cancelRestockItem();
         }
     }
 
     async finishRestockSession() {
-        if (this.restockState === 'OPTIONS' && this.pendingProduct) {
-            await this.saveCurrentPendingItem();
-        }
-        this.finishAction();
-    }
-
-    setRestockExpiration(val: string) {
-        if (!this.pendingProduct) return;
-        const today = new Date();
-        let d: Date | null = new Date();
-        d.setHours(0, 0, 0, 0);
-
-        switch (val) {
-            case '4d': d.setDate(today.getDate() + 4); break;
-            case '1w': d.setDate(today.getDate() + 7); break;
-            case '2w': d.setDate(today.getDate() + 14); break;
-            case '6m': d.setMonth(today.getMonth() + 6); break;
-            case '1y': d.setFullYear(today.getFullYear() + 1); break;
-            case '2y': d.setFullYear(today.getFullYear() + 2); break;
-            case 'none': d = null; break;
-            default: d = null;
-        }
-
-        this.pendingExpiration = d;
-        this.backToRestockOptions();
-    }
-
-    isProcessing: boolean = false;
-
-    async captureRestockWeight() {
-        if (this.isProcessing) return;
-        if (!this.pendingProduct) return;
-        const weight = await this.settledWeight();
-        if (weight === null) return;
-
-        this.isProcessing = true;
-
-        // Capture
-        try {
-            const addedItem = await this.addStock(this.pendingProduct, weight, this.pendingExpiration);
-
-            if (!this.pendingProduct) {
-                // Should not happen if locked, but safety check
-                this.isProcessing = false;
-                return;
-            }
-
-            let expStr = "";
-            if (addedItem && addedItem.expirationDate) {
-                expStr = ` (Exp: ${this.formatDate(new Date(addedItem.expirationDate))})`;
-            }
-
-            // weight log
-            const weightStr = `${weight}g`;
-
-            this.addToLog(this.pendingProduct.title, `+${weightStr} Added${expStr}`, 'success');
+        if (await this.saveCurrentPendingItem()) {
             this.playSuccessSound();
-
-            // Reset
-            this.cancelRestockItem();
-            this.showTempStatus("Weight Added", this.pendingProduct!.title, 2000);
-
-        } catch (e) {
-            console.error("Failed to add weighted stock", e);
-            this.snackBar.open("Failed to add stock", "Close");
-            this.playErrorSound();
-        } finally {
-            this.isProcessing = false;
+            this.finishAction();
         }
+    }
+
+    // PANELS — how many, how heavy, which date
+
+    openPanel(panel: Panel) {
+        this.panelDigits = '';
+        this.panel = panel;
+        if (panel.kind === 'weight') this.startScaleRead();
+    }
+
+    closePanel() {
+        if (this.panel?.kind === 'weight') this.stopScaleRead();
+        this.panel = null;
+    }
+
+    async savePanel() {
+        const panel = this.panel;
+        if (panel?.kind === 'count') {
+            const count = parseInt(this.panelDigits, 10);
+            if (!count) return;
+            this.closePanel();
+            panel.save(count);
+        } else if (panel?.kind === 'weight') {
+            const grams = await this.settledWeight();
+            if (grams === null || this.panel !== panel) return;
+            this.closePanel();
+            panel.save(grams);
+        } else if (panel?.kind === 'date') {
+            const date = this.typedDate;
+            if (!date) return;
+            this.closePanel();
+            panel.save(date);
+        }
+    }
+
+    chooseDate(date: Date | null) {
+        const panel = this.panel;
+        if (panel?.kind !== 'expires') return;
+        this.closePanel();
+        panel.save(date);
+    }
+
+    typeExpiration() {
+        const panel = this.panel;
+        if (panel?.kind === 'expires') this.openPanel({ kind: 'date', title: panel.title, save: panel.save });
+    }
+
+    /** What has been typed so far, as mm/dd/yyyy. */
+    get typedDateText(): string {
+        const d = this.panelDigits.padEnd(8, '–');
+        return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+    }
+
+    get typedDate(): Date | null {
+        const [, mm, dd, yyyy] = this.panelDigits.match(/^(\d\d)(\d\d)(20\d\d)$/)?.map(Number) || [];
+        const date = new Date(yyyy, mm - 1, dd);
+        return date.getMonth() === mm - 1 && date.getDate() === dd ? date : null;
     }
 
     playSuccessSound() {
@@ -1613,37 +1292,13 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         } catch (e) { }
     }
 
-    formatDate(date: Date): string {
-        return date.toLocaleDateString('en-US', { timeZone: this.timezone });
-    }
-
-    formatDateMDY(date: Date): string {
-        return date.toLocaleDateString('en-US', { timeZone: this.timezone, month: '2-digit', day: '2-digit', year: 'numeric' });
-    }
-
     formatDateMeal(date: Date): string {
         return date.toLocaleDateString('en-US', { timeZone: this.timezone, weekday: 'short', month: 'numeric', day: 'numeric' });
     }
 
-    get currentDateTime(): string {
-        return this.currentDate.toLocaleString('en-US', {
-            timeZone: this.timezone,
-            month: 'short',
-            day: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit',
-            hour12: true
-        }).replace(',', ',');
-    }
-
-    getTimerForAction(action: RecipeQuickAction): any | undefined {
-        return this.activeTimers.find(t => t.name === action.name);
-    }
-
     showTempStatus(msg: string, subtext: string, duration: number) {
-        // If we want to show the specific message for duration
-        // logic below was just resetting. 
-        // We set the status immediately before calling this.
+        this.status = msg;
+        this.statusSubtext = subtext;
 
         setTimeout(() => {
             if (this.activeMode === 'RESTOCK' || this.activeMode === 'CONSUME' || this.activeMode === 'CHECK_STATUS') {
@@ -1652,225 +1307,66 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             } else if (this.viewState === 'MAIN') {
                 this.status = 'Ready';
                 this.statusSubtext = '';
+            } else if (this.viewState === 'COOK' && !this.selectedRecipe && !this.availableInstructions.length) {
+                this.status = this.cookPrompt;
+                this.statusSubtext = '';
             }
         }, duration);
     }
 
-    goToMealPlan() {
-        this.router.navigate(['/meal-plan']);
-    }
-
     openUtilities() {
         this.viewState = 'UTILITIES';
-        this.status = 'Utilities';
-        this.statusSubtext = '';
         this.activeMode = 'NONE';
         this.hardwareScanner.setCustomHandler(() => { });
+
+        this.bridge = null;
+        this.bridgeText = 'Checking';
+        this.hardwareService.checkBridge().subscribe(bridge => {
+            this.bridge = bridge;
+            this.bridgeText = 'Not answering';
+        });
     }
 
     closeUtilities() {
+        this.stopMicTest();
         this.viewState = 'MAIN';
         this.status = 'Ready';
         this.statusSubtext = '';
-        this.activeMode = 'NONE';
         this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this));
     }
 
-    openPrintLabels() {
-        this.viewState = 'PRINT_LABELS';
-        this.status = 'Print Labels';
-    }
-
-    // --- LABELS FEATURE (Merged Presets + Quick Label) ---
+    // LABELS
     openLabels() {
         this.viewState = 'LABELS';
-        this.status = 'Labels';
-        this.statusSubtext = '';
-        this.labelSelectedAction = 'Prepared';
-        this.labelSelectedDay = 'today';
-        this.labelCustomDateDigits = '';
-        this.labelCustomDateConfirmed = '';
+        this.labelKind = 'Prepared';
+        this.labelDay = null;
         this.labelCopies = 1;
-        this.labelCopiesKeypadValue = '';
+    }
+
+    get labelDate(): Date {
+        return this.labelDay || this.currentDate;
+    }
+
+    openLabelDay() {
+        this.openPanel({ kind: 'date', title: 'Which day?', save: date => this.labelDay = date });
+    }
+
+    printLabel() {
+        if (this.saving) return;
+        const copies = this.labelCopies;
+        this.saving = true;
+        this.labelService.printQuickLabel(this.labelKind, this.labelDay || new Date(), this.labelSizeCode, copies)
+            .pipe(finalize(() => this.saving = false))
+            .subscribe({
+                next: () => this.snackBar.open(copies === 1 ? 'Label printed' : `${copies} labels printed`, 'Close', { duration: 2000 }),
+                error: e => this.failed('The label did not print', e)
+            });
     }
 
     closeLabels() {
         this.viewState = 'MAIN';
         this.status = 'Ready';
         this.statusSubtext = '';
-    }
-
-    selectLabelAction(action: string) {
-        this.labelSelectedAction = action;
-    }
-
-    selectLabelDay(value: string) {
-        if (value === 'custom') {
-            this.labelSelectedDay = 'custom';
-            this.openLabelsCustomDate();
-        } else {
-            this.labelSelectedDay = value;
-        }
-    }
-
-    getLabelActionIcon(action: string): string {
-        switch (action) {
-            case 'Prepared': return 'restaurant';
-            case 'Opened': return 'calendar_today';
-            case 'Thawed': return 'ac_unit';
-            case 'Frozen': return 'severe_cold';
-            case 'Best by': return 'verified';
-            default: return 'label';
-        }
-    }
-
-    getLabelDate(): Date {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        switch (this.labelSelectedDay) {
-            case 'today': return today;
-            case 'custom': {
-                if (this.labelCustomDateDigits.length === 8) {
-                    const mm = parseInt(this.labelCustomDateDigits.substring(0, 2), 10);
-                    const dd = parseInt(this.labelCustomDateDigits.substring(2, 4), 10);
-                    const yyyy = parseInt(this.labelCustomDateDigits.substring(4, 8), 10);
-                    return new Date(yyyy, mm - 1, dd);
-                }
-                return today;
-            }
-            default: return today;
-        }
-    }
-
-    get labelDayDisplayText(): string {
-        if (this.labelSelectedDay === 'custom' && this.labelCustomDateConfirmed) {
-            return this.labelCustomDateConfirmed;
-        }
-        const d = this.getLabelDate();
-        return this.formatDateMDY(d);
-    }
-
-    get customDayButtonText(): string {
-        if (this.labelCustomDateConfirmed) {
-            return this.labelCustomDateConfirmed;
-        }
-        return 'Custom';
-    }
-
-    printLabelNew() {
-        const date = this.getLabelDate();
-        this.labelService.printQuickLabel(
-            this.labelSelectedAction,
-            date,
-            this.labelSizeCode,
-            this.labelCopies
-        ).subscribe({
-            next: () => {
-                this.snackBar.open(`Label printed! (x${this.labelCopies})`, 'Close', { duration: 2000 });
-            },
-            error: (err) => {
-                console.error('Print failed', err);
-                this.snackBar.open('Failed to print label', 'Close', { duration: 2000 });
-            }
-        });
-    }
-
-    // --- LABELS CUSTOM DATE KEYPAD ---
-    openLabelsCustomDate() {
-        this.labelCustomDateDigits = '';
-        this.viewState = 'LABELS_CUSTOM_DATE';
-        this.status = 'Custom Date';
-    }
-
-    get labelCustomDateDisplay(): string {
-        const digits = this.labelCustomDateDigits;
-        const template = ['_', '_', '/', '_', '_', '/', '_', '_', '_', '_'];
-        // Map digits into positions: mm/dd/yyyy
-        // positions: 0,1 = month; 3,4 = day; 6,7,8,9 = year
-        const positions = [0, 1, 3, 4, 6, 7, 8, 9];
-        for (let i = 0; i < digits.length && i < 8; i++) {
-            template[positions[i]] = digits[i];
-        }
-        return template.join('');
-    }
-
-    get isCustomDateComplete(): boolean {
-        return this.labelCustomDateDigits.length === 8;
-    }
-
-    get isCustomDateValid(): boolean {
-        if (!this.isCustomDateComplete) return false;
-        const mm = parseInt(this.labelCustomDateDigits.substring(0, 2), 10);
-        const dd = parseInt(this.labelCustomDateDigits.substring(2, 4), 10);
-        const yyyy = parseInt(this.labelCustomDateDigits.substring(4, 8), 10);
-        if (mm < 1 || mm > 12) return false;
-        if (dd < 1 || dd > 31) return false;
-        if (yyyy < 2020 || yyyy > 2099) return false;
-        // Basic validation - check if the date is real
-        const testDate = new Date(yyyy, mm - 1, dd);
-        return testDate.getMonth() === mm - 1 && testDate.getDate() === dd;
-    }
-
-    labelDateKeypadPress(n: number) {
-        if (this.labelCustomDateDigits.length < 8) {
-            this.labelCustomDateDigits += n.toString();
-        }
-    }
-
-    labelDateKeypadBackspace() {
-        this.labelCustomDateDigits = this.labelCustomDateDigits.slice(0, -1);
-    }
-
-    labelDateKeypadCancel() {
-        this.labelCustomDateDigits = '';
-        this.labelCustomDateConfirmed = '';
-        this.labelSelectedDay = 'today';
-        this.viewState = 'LABELS';
-        this.status = 'Labels';
-    }
-
-    labelDateKeypadConfirm() {
-        if (this.isCustomDateValid) {
-            const mm = this.labelCustomDateDigits.substring(0, 2);
-            const dd = this.labelCustomDateDigits.substring(2, 4);
-            const yyyy = this.labelCustomDateDigits.substring(4, 8);
-            this.labelCustomDateConfirmed = `${mm}/${dd}/${yyyy}`;
-            this.viewState = 'LABELS';
-            this.status = 'Labels';
-        }
-    }
-
-    // --- LABELS COPIES KEYPAD ---
-    openLabelCopiesKeypad() {
-        this.labelCopiesKeypadValue = '';
-        this.viewState = 'LABELS_COPIES_KEYPAD';
-        this.status = 'Copies';
-    }
-
-    labelCopiesKeypadPress(n: number) {
-        if (this.labelCopiesKeypadValue.length < 3) {
-            this.labelCopiesKeypadValue += n.toString();
-        }
-    }
-
-    labelCopiesKeypadBackspace() {
-        this.labelCopiesKeypadValue = this.labelCopiesKeypadValue.slice(0, -1);
-    }
-
-    labelCopiesKeypadConfirm() {
-        const val = parseInt(this.labelCopiesKeypadValue, 10);
-        if (val && val > 0 && val <= 99) {
-            this.labelCopies = val;
-        } else {
-            this.labelCopies = 1;
-        }
-        this.viewState = 'LABELS';
-        this.status = 'Labels';
-    }
-
-    labelCopiesKeypadCancel() {
-        this.viewState = 'LABELS';
-        this.status = 'Labels';
     }
 
     // State for Cook Mode Scale Menu
@@ -1890,6 +1386,18 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.startScaleRead();
     }
 
+    /** Grams still to add: 0 once it is close enough, below 0 when over. */
+    get targetLeft(): number | null {
+        if (!this.targetWeight) return null;
+        const left = Math.round(this.targetWeight - this.currentWeight);
+        return Math.abs(left) <= Math.max(1, this.targetWeight * 0.01) ? 0 : left;
+    }
+
+    get targetText(): string {
+        const left = this.targetLeft || 0;
+        return left > 0 ? `${left} g to go` : left < 0 ? `${-left} g too much` : 'That’s enough';
+    }
+
     closeScale() {
         this.stopScaleRead();
         this.targetWeight = null;
@@ -1906,7 +1414,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     // TIMERS
     openTimers() {
         this.viewState = 'TIMERS';
-        this.status = 'Timers';
+        this.keypadMinutes = '';
     }
 
     // VOICE — the assistant as a kiosk view, so the kiosk shell is never left.
@@ -1931,19 +1439,13 @@ export class KioskPageComponent implements OnInit, OnDestroy {
     closeVoice() {
         this.askingInCook = false;
         if (this.viewState !== 'VOICE') return;
+        this.hardwareScanner.setCustomHandler(this.handleMainBarcode.bind(this)); // It may have been opened from Cook
         this.viewState = 'MAIN';
         this.status = 'Ready';
         this.statusSubtext = '';
     }
 
     // HOME AND COOK — screens that draw everything themselves
-
-    /** No status row or footer: these views carry their own. */
-    get ownsScreen(): boolean {
-        return (this.viewState === 'MAIN' && this.activeMode === 'NONE')
-            || this.viewState === 'VOICE'
-            || (this.viewState === 'COOK' && !!this.selectedRecipe);
-    }
 
     get clock(): string {
         return this.currentDate.toLocaleTimeString('en-US', { timeZone: this.timezone, hour: 'numeric', minute: '2-digit' })
@@ -1976,8 +1478,8 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             case 'timers': return this.openTimers();
             case 'weigh': return this.recipeScaleActions.length ? this.scaleAction() : this.openFreeScale();
             case 'print': return this.printRecipeReceipt();
-            case 'leftovers': return this.openLeftovers();
-            case 'freeze': return this.openPrep();
+            case 'leftovers': return this.openStore('leftovers');
+            case 'freeze': return this.openStore('freeze');
         }
     }
 
@@ -2009,53 +1511,35 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.http.post(`${this.env.apiUrl}/timers`, {
             name: name || `${minutes} Minutes`,
             duration: duration
-        }).subscribe(() => {
-            this.snackBar.open("Timer Started", "Close", { duration: 1000 });
-            this.fetchTimers();
+        }).subscribe({
+            next: () => this.fetchTimers(),
+            error: e => this.failed('The timer did not start', e)
         });
-    }
-
-    openTimerKeypad() {
-        this.keypadMinutes = '';
-        this.viewState = 'TIMER_KEYPAD';
-    }
-
-    closeTimerKeypad() {
-        this.viewState = 'TIMERS';
-    }
-
-    keypadPress(n: number) {
-        if (this.keypadMinutes.length < 3) {
-            this.keypadMinutes += n.toString();
-        }
-    }
-
-    keypadClear() {
-        this.keypadMinutes = '';
-    }
-
-    keypadBackspace() {
-        this.keypadMinutes = this.keypadMinutes.slice(0, -1);
     }
 
     keypadStartTimer() {
         const minutes = parseInt(this.keypadMinutes, 10);
-        if (minutes > 0) {
-            this.createTimer(minutes);
-            this.viewState = 'TIMERS';
-        }
+        if (!minutes) return;
+        this.createTimer(minutes);
+        this.keypadMinutes = '';
     }
 
-    removeTimer(arg: any) {
-        const id = typeof arg === 'number' ? arg : arg.id;
+    /** The recipe's timers that aren't running yet. */
+    get idleRecipeTimers(): RecipeQuickAction[] {
+        return this.recipeTimerActions.filter(a => !this.activeTimers.some(t => t.name === a.name));
+    }
+
+    /** Recipes save timers in minutes, often without saying so. */
+    minutesText(value: string): string {
+        return /^[\d\s-]+$/.test(value) ? `${value.trim()} min` : value;
+    }
+
+    byId(_: number, item: { id: number }): number { return item.id; }
+
+    removeTimer(id: number) {
         this.http.delete(`${this.env.apiUrl}/timers/${id}`).subscribe(() => {
-            this.snackBar.open("Timer Deleted", "Close", { duration: 1000 });
             this.fetchTimers();
         });
-    }
-
-    deleteTimer(id: number) {
-        this.removeTimer(id);
     }
 
     fetchTimers() {
@@ -2080,47 +1564,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         });
     }
 
-
-    // Quick Label Methods
-    openQuickLabel() {
-        this.viewState = 'QUICK_LABEL';
-        this.status = 'Quick Label';
-        this.quickLabelDate = new Date(); // Reset date to today
-        this.quickLabelSelectedType = 'Prepared'; // Default
-    }
-
-    selectQuickLabelType(type: string) {
-        this.quickLabelSelectedType = type;
-    }
-
-    getQuickLabelIcon(type: string): string {
-        switch (type) {
-            case 'Prepared': return 'restaurant';
-            case 'Expires': return 'timer';
-            case 'Best By': return 'verified';
-            case 'Opened': return 'calendar_today';
-            default: return 'label';
-        }
-    }
-
-    printCustomQuickLabel() {
-        if (!this.quickLabelSelectedType || !this.quickLabelDate) return;
-
-        this.labelService.printQuickLabel(
-            this.quickLabelSelectedType,
-            this.quickLabelDate,
-            this.labelSizeCode
-        ).subscribe({
-            next: () => {
-                this.snackBar.open('Label printed successfully', 'Close', { duration: 2000 });
-            },
-            error: (err) => {
-                console.error('Print failed', err);
-                this.snackBar.open('Failed to print label', 'Close', { duration: 2000 });
-            }
-        });
-    }
-
     // Scale Logic
     scaleStreamSub: any = null;
     currentWeight: number = 0;
@@ -2130,8 +1573,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     get scaleStatus(): string {
         if (this.scaleProblem) return this.scaleProblem;
-        if (this.scaleStable) return 'Ready';
-        return this.isCapturing ? 'Capturing when steady...' : 'Settling...';
+        return this.scaleStable ? 'Steady' : 'Settling';
     }
 
     /**
@@ -2164,19 +1606,15 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
         return weight;
     }
-    currentUnit: string = 'g'; // from stream, but we might toggle display
-    displayUnitMode: 'g' | 'oz' | 'lbs' = 'g';
 
-    get displayWeight(): number {
-        return this.currentWeight;
-    }
-
+    /** The scale drifts a little below zero when it is empty. */
     get weightInGrams(): number {
-        return this.currentWeight;
+        return Math.round(this.currentWeight) || 0;
     }
 
-    get weightInOz(): number {
-        return this.currentWeight * 0.035274;
+    /** How full the screen is, in percent. */
+    get progressValue(): number {
+        return this.targetWeight ? Math.min(Math.max(this.currentWeight / this.targetWeight * 100, 0), 100) : 0;
     }
 
     get weightInLbsOz(): string {
@@ -2187,12 +1625,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             return `${lbs} lb ${remainingOz.toFixed(1)} oz`;
         }
         return `${remainingOz.toFixed(1)} oz`;
-    }
-
-    get progressValue(): number {
-        if (!this.targetWeight || this.targetWeight === 0) return 0;
-        const val = (this.currentWeight / this.targetWeight) * 100;
-        return Math.min(Math.max(val, 0), 100);
     }
 
     startScaleRead() {
@@ -2249,43 +1681,20 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         const kioskId = parseInt(kIdStr);
         const requestId = `tare_kiosk_${Date.now()}`;
 
-        this.snackBar.open('Taring...', 'Close', { duration: 2000 });
+        this.snackBar.open('Setting to zero', 'Close', { duration: 2000 });
 
         const handler = (data: any) => {
             if (data.requestId === requestId) {
                 this.socketService.removeListener('tare_complete');
                 if (data.success) {
-                    this.snackBar.open('Tare successful', 'Close', { duration: 3000 });
+                    this.snackBar.open('Set to zero', 'Close', { duration: 3000 });
                 } else {
-                    this.snackBar.open('Tare failed: ' + data.message, 'Close', { duration: 3000 });
+                    this.snackBar.open('The scale could not be set to zero: ' + data.message, 'Close', { duration: 3000 });
                 }
             }
         };
         this.socketService.on('tare_complete', handler);
         this.socketService.emit('tare_scale', { kioskId, requestId });
-    }
-
-    toggleUnit() {
-        if (this.currentUnit === 'g') {
-            this.currentUnit = 'oz'; // switching logic for UI button text primarily
-            this.displayUnitMode = 'oz'; // defaulting next state
-        } else {
-            this.currentUnit = 'g';
-            this.displayUnitMode = 'g';
-        }
-
-        // Cycle: g -> oz -> lbs -> g
-        // Actually button text says "TO GRAMS" or "TO OZ/LBS"
-        // Let's implement cycle
-    }
-
-    // Override toggleUnit for cycle behavior
-    overrideToggleUnit() {
-        if (this.displayUnitMode === 'g') this.displayUnitMode = 'oz';
-        else if (this.displayUnitMode === 'oz') this.displayUnitMode = 'lbs';
-        else this.displayUnitMode = 'g';
-
-        this.currentUnit = this.displayUnitMode; // sync for button text logic
     }
 
     printShoppingList() {
@@ -2302,35 +1711,18 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         });
     }
 
-    printLabel(type: 'Opened' | 'Expires', daysFromNow: number) {
-        const date = new Date();
-        date.setDate(date.getDate() + daysFromNow);
-
-        this.labelService.printQuickLabel(type, date, this.labelSizeCode).subscribe({
-            next: () => {
-                this.snackBar.open('Label printed', 'Close', { duration: 2000 });
-            },
-            error: (err) => {
-                console.error('Print failed', err);
-                this.snackBar.open('Failed to print', 'Close', { duration: 2000 });
-            }
-        });
-    }
-
     // COOK METHODS
+    private readonly cookPrompt = 'Scan a recipe card';
+
     openCook() {
         this.viewState = 'COOK';
         this.askingInCook = false;
         this.showScaleOptions = false;
-        this.status = 'Scan Recipe...';
+        this.status = this.cookPrompt;
         this.statusSubtext = '';
         this.selectedRecipe = null;
-        this.showRecipeDetails = false;
         this.availableInstructions = [];
         this.activeMode = 'NONE';
-        this.showCookPrintMenu = false;
-        this.showTimerActions = false;
-        this.showScaleActions = false;
 
         // Refresh timers when entering Cook
         this.fetchTimers();
@@ -2357,6 +1749,10 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     async handleCookBarcode(barcode: string) {
         if (!barcode) return;
+        if (this.store) {
+            this.snackBar.open('Finish putting this away first', 'Close', { duration: 3000 });
+            return;
+        }
 
         // Expected format R-<ID> or recipe:<ID>
         const lower = barcode.toLowerCase();
@@ -2369,38 +1765,38 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
 
         if (recipeId) {
-            this.status = "Loading Recipe...";
+            this.status = 'Opening the recipe';
             try {
                 const recipe = await firstValueFrom(this.http.get<Recipe>(`${this.env.apiUrl}/recipes/${recipeId}`));
                 if (recipe) {
                     this.selectInstruction(recipe);
                 } else {
-                    this.showTempStatus("Recipe Not Found", "", 3000);
+                    this.showTempStatus("That recipe isn't there any more", "", 3000);
                 }
             } catch (e) {
                 console.error("Failed to load recipe", e);
-                this.showTempStatus("Error Loading Recipe", "", 3000);
+                this.showTempStatus("The recipe did not open", "", 3000);
             }
         } else {
             // Try Product Lookup
-            this.status = "Looking up Product...";
+            this.status = 'Looking it up';
             const { product } = await this.resolveBarcode(barcode);
 
             if (product) {
                 // Check if this is a meal prep or leftover item with a source recipe
                 const sourceRecipeId = product.prepRecipeId || product.leftoverRecipeId;
                 if (sourceRecipeId) {
-                    this.status = "Loading Recipe...";
+                    this.status = 'Opening the recipe';
                     try {
                         const recipe = await firstValueFrom(this.http.get<Recipe>(`${this.env.apiUrl}/recipes/${sourceRecipeId}`));
                         if (recipe) {
                             this.selectInstruction(recipe);
                         } else {
-                            this.showTempStatus("Recipe Not Found", "", 3000);
+                            this.showTempStatus("That recipe isn't there any more", "", 3000);
                         }
                     } catch (e) {
                         console.error("Failed to load source recipe", e);
-                        this.showTempStatus("Error Loading Recipe", "", 3000);
+                        this.showTempStatus("The recipe did not open", "", 3000);
                     }
                 } else if (product.cookingInstructions && product.cookingInstructions.length > 0) {
                     // Start logic for selecting instruction
@@ -2413,15 +1809,13 @@ export class KioskPageComponent implements OnInit, OnDestroy {
                         this.selectInstruction(this.availableInstructions[0]);
                     }
                 } else {
-                    this.showTempStatus("No Instructions Found", product.title, 3000);
+                    this.showTempStatus("No recipe for that", product.title, 3000);
                 }
             } else {
-                this.showTempStatus("Unknown Barcode", "", 3000);
+                this.showTempStatus("I don't know that one", "", 3000);
             }
         }
     }
-
-
 
     async selectInstruction(recipe: Recipe, mealPlanId?: number) {
         this.activeMealPlanId = mealPlanId || null;
@@ -2429,7 +1823,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.cookStep = 0;
         // Optimistically set partial data
         this.selectedRecipe = recipe;
-        this.showRecipeDetails = false;
         this.status = recipe.title || 'Loading...';
 
         // Fetch full details (steps, quickActions)
@@ -2444,16 +1837,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
         this.status = this.selectedRecipe?.title || 'Cook Mode';
         this.statusSubtext = "Ready to Cook";
-
-        this.autoOpenQuickActions();
-    }
-
-    autoOpenQuickActions() {
-        if (this.timerActions.length > 0) {
-            this.openTimerActions();
-        } else if (this.scaleActions.length > 0) {
-            this.openScaleActions();
-        }
     }
 
     printRecipeReceipt() {
@@ -2463,50 +1846,12 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.http.post<any>(`${this.env.apiUrl}/labels/receipt/${this.selectedRecipe.id}`, {}).subscribe({
             next: (res) => {
                 this.snackBar.open("Receipt Sent!", "Close", { duration: 2000 });
-                this.closeCookPrintMenu();
             },
             error: (err) => {
                 console.error(err);
                 this.snackBar.open("Print Failed", "Close", { duration: 3000 });
             }
         });
-    }
-
-    showCookPrintMenu: boolean = false;
-
-    openCookPrintMenu() {
-        this.showCookPrintMenu = true;
-    }
-
-    closeCookPrintMenu() {
-        this.showCookPrintMenu = false;
-    }
-
-    printRecipeLabel() {
-        if (!this.selectedRecipe) return;
-
-        this.snackBar.open("Printing Label...", "Close", { duration: 2000 });
-        this.labelService.printRecipeLabel(this.selectedRecipe.id, this.labelSizeCode).subscribe({
-            next: () => {
-                this.snackBar.open("Label Sent", "Close", { duration: 2000 });
-                this.closeCookPrintMenu();
-            },
-            error: (err) => {
-                console.error(err);
-                this.snackBar.open("Label Print Failed", "Close", { duration: 3000 });
-            }
-        });
-    }
-
-    showTimerActions: boolean = false;
-    showScaleActions: boolean = false;
-
-    get timerActions() {
-        return this.selectedRecipe?.quickActions?.filter(a => a.type === 'timer') || [];
-    }
-
-    get scaleActions() {
-        return this.selectedRecipe?.quickActions?.filter(a => ['scale', 'weigh', 'weight'].includes(a.type)) || [];
     }
 
     startQuickAction(action: RecipeQuickAction) {
@@ -2534,6 +1879,7 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
             if (!isNaN(weight) && weight > 0) {
                 this.targetWeight = weight;
+                this.targetName = action.name;
             }
 
             this.viewState = 'SCALE';
@@ -2542,27 +1888,11 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         }
     }
 
-    openTimerActions() {
-        this.showTimerActions = true;
-        this.showScaleActions = false;
-        this.closeCookPrintMenu();
-    }
-
-    openScaleActions() {
-        this.showScaleActions = true;
-        this.showTimerActions = false;
-        this.closeCookPrintMenu();
-    }
-
-    closeQuickActions() {
-        this.showTimerActions = false;
-        this.showScaleActions = false;
-    }
-
     formatTimer(seconds: number): string {
-        const m = Math.floor(seconds / 60);
-        const s = seconds % 60;
-        return `${m}:${s < 10 ? '0' : ''}${s}`;
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor(seconds / 60) % 60;
+        const s = String(seconds % 60).padStart(2, '0');
+        return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
     }
 
     triggerTimerExpired(timer: any) {
@@ -2658,17 +1988,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
             .sort((a, b) => a.remainingSeconds - b.remainingSeconds);
     }
 
-    get showTimerSidebar(): boolean {
-        return this.sortedSidebarTimers.length > 0
-            && !this.ownsScreen // these show the timers themselves
-            && this.viewState !== 'TIMERS'
-            && this.viewState !== 'TIMER_KEYPAD';
-    }
-
-    sidebarTimerClick() {
-        this.openTimers();
-    }
-
     fetchUpcomingMeals() {
         const start = new Date();
         const end = new Date();
@@ -2723,41 +2042,6 @@ export class KioskPageComponent implements OnInit, OnDestroy {
 
     exitKiosk() {
         this.router.navigate(['/']);
-    }
-
-    isFullScreen(state: string): boolean {
-        return ['COOK', 'PHONE', 'TIMERS', 'QUICK_LABEL', 'SCALE', 'HARDWARE', 'INVENTORY_MENU', 'LABELS', 'LABELS_CUSTOM_DATE'].includes(state);
-    }
-
-    // Hardware Methods
-    openHardware() {
-        this.viewState = 'HARDWARE';
-        this.status = 'Hardware Check';
-        this.startMicTest(); // Auto start? Or wait for user? Let's auto start for convenience, or maybe not to avoid feedback.
-        // User asked for a button to show volume level.
-
-        this.isLoadingBridgeVersion = true;
-        this.hardwareService.checkBridge().subscribe({
-            next: (state) => {
-                this.bridgeVersion = state && state.version ? state.version : 'Unknown';
-                if (state && state.scales && state.scales.length > 0) {
-                    this.scaleInfo = state.scales[0];
-                } else {
-                    this.scaleInfo = null;
-                }
-                this.isLoadingBridgeVersion = false;
-            },
-            error: () => {
-                this.bridgeVersion = 'Offline';
-                this.scaleInfo = null;
-                this.isLoadingBridgeVersion = false;
-            }
-        });
-    }
-
-    closeHardware() {
-        this.stopMicTest();
-        this.openUtilities();
     }
 
     testSpeaker() {
@@ -2868,286 +2152,69 @@ export class KioskPageComponent implements OnInit, OnDestroy {
         this.micVolume = 0;
     }
 
-    // LEFTOVER METHODS
-    openLeftovers() {
+    // LEFTOVERS AND FREEZING
+    openStore(kind: 'leftovers' | 'freeze') {
         if (!this.selectedRecipe) return;
-        this.showLeftoverModal = true;
-        this.leftoverState = 'OPTIONS';
-        this.leftoverQuantity = 1;
-        this.leftoverWeight = 0;
-        this.leftoverMode = 'QUANTITY';
-        this.numpadValue = '';
-
-        // Default expiration (+4 days)
-        const d = new Date();
-        d.setDate(d.getDate() + 4);
-        this.leftoverExpiration = d;
+        this.store = { kind, count: 1, grams: 0, expires: kind === 'leftovers' ? this.daysFromToday(4) : this.monthsFromToday(3) };
     }
 
-    closeLeftovers() {
-        this.showLeftoverModal = false;
-        this.stopScaleRead();
+    openStoreCount() {
+        if (this.store?.grams) this.store.grams = 0;
+        else this.openPanel({ kind: 'count', title: 'How many?', save: count => this.store!.count = count });
     }
 
-    toggleLeftoverMode() {
-        if (this.leftoverMode === 'QUANTITY') {
-            this.leftoverMode = 'WEIGHT';
-            // Start scale if possible
-            this.startScaleRead();
-        } else {
-            this.leftoverMode = 'QUANTITY';
-            this.stopScaleRead();
-        }
+    openStoreWeigh() {
+        this.openPanel({ kind: 'weight', title: 'Weigh it', save: grams => this.store!.grams = grams });
     }
 
-    openLeftoverWeigh() {
-        this.leftoverState = 'WEIGH';
-        this.startScaleRead();
+    openStoreExpiration() {
+        this.openPanel({
+            kind: 'expires', title: 'When does it expire?', save: date => this.store!.expires = date,
+            choices: this.store?.kind === 'leftovers' ? [
+                { label: '4 days', date: this.daysFromToday(4) },
+                { label: '1 week', date: this.daysFromToday(7) },
+                { label: '2 weeks', date: this.daysFromToday(14) },
+                { label: '6 months', date: this.monthsFromToday(6) }
+            ] : [
+                { label: '3 months', date: this.monthsFromToday(3) },
+                { label: '6 months', date: this.monthsFromToday(6) },
+                { label: '1 year', date: this.monthsFromToday(12) },
+                { label: '2 years', date: this.monthsFromToday(24) }
+            ]
+        });
     }
 
-    openLeftoverQuantityPad() {
-        this.leftoverState = 'QUANTITY_PAD';
-        this.numpadValue = '';
-    }
+    async saveStore(labels: number) {
+        const store = this.store;
+        const recipe = this.selectedRecipe;
+        if (!store || !recipe || this.saving) return;
 
-    openLeftoverExpiration() {
-        this.leftoverState = 'EXPIRATION';
-    }
+        const quantity = store.grams || store.count;
+        const payload: any = { trackBy: store.grams ? 'weight' : 'quantity', quantity };
+        if (store.grams) payload.unit = 'g';
+        if (store.expires) payload.customExpirationDate = toDateString(store.expires);
 
-    openLeftoverPrintPrompt() {
-        this.leftoverState = 'PRINT_PROMPT';
-    }
-
-    backToLeftoverOptions() {
-        this.leftoverState = 'OPTIONS';
-        this.stopScaleRead();
-    }
-
-    async captureLeftoverWeight() {
-        const weight = await this.settledWeight();
-        if (weight === null) return;
-        this.leftoverWeight = weight;
-        this.backToLeftoverOptions();
-    }
-
-    confirmLeftoverQuantity() {
-        const val = parseInt(this.numpadValue);
-        if (!isNaN(val) && val > 0) {
-            this.leftoverQuantity = val;
-        }
-        this.backToLeftoverOptions();
-    }
-
-    setLeftoverExpiration(val: string) {
-        const today = new Date();
-        let d: Date | null = new Date();
-        d.setHours(0, 0, 0, 0);
-
-        switch (val) {
-            case '4d': d.setDate(today.getDate() + 4); break;
-            case '1w': d.setDate(today.getDate() + 7); break;
-            case '2w': d.setDate(today.getDate() + 14); break;
-            case '6m': d.setMonth(today.getMonth() + 6); break;
-            case '1y': d.setFullYear(today.getFullYear() + 1); break;
-            case '2y': d.setFullYear(today.getFullYear() + 2); break;
-            case 'none': d = null; break;
-            default: d = null;
-        }
-
-        this.leftoverExpiration = d;
-        this.backToLeftoverOptions();
-    }
-
-    async saveLeftovers(printType: 'NONE' | 'SINGLE' | 'MATCH_QUANTITY') {
-        if (!this.selectedRecipe) return;
-
-        const payload: any = {
-            trackBy: this.leftoverMode === 'WEIGHT' ? 'weight' : 'quantity'
-        };
-
-        if (this.leftoverMode === 'WEIGHT') {
-            payload.quantity = this.leftoverWeight > 0 ? this.leftoverWeight : this.currentWeight;
-            payload.unit = 'g';
-            // Fallback if they didn't capture but hit save on weigh screen (though currentWeight should work)
-        } else {
-            payload.quantity = this.leftoverQuantity;
-        }
-
-        if (this.leftoverExpiration) {
-            payload.customExpirationDate = toDateString(this.leftoverExpiration);
-        }
-
-        this.status = "Creating Leftovers...";
-
+        this.saving = true;
         try {
-            const res = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/recipes/${this.selectedRecipe.id}/leftover`, payload));
-            const stockItem = res.stockItem;
-
-            if (printType !== 'NONE' && stockItem) {
-                this.status = "Printing Label(s)...";
-                let printCount = 1;
-
-                if (printType === 'MATCH_QUANTITY' && this.leftoverMode === 'QUANTITY') {
-                    printCount = payload.quantity;
-                }
-
-                this.labelService.printStockLabel(stockItem.id, this.labelSizeCode, printCount).subscribe();
-            }
-
-            // Sync with Meal Plan if applicable
-            if (this.activeMealPlanId) {
-                try {
-                    await firstValueFrom(this.http.put(`${this.env.apiUrl}/meal-plan/${this.activeMealPlanId}`, {
-                        actualYield: payload.quantity
-                    }));
-                } catch (e) {
-                    console.warn("Failed to update meal plan yield", e);
-                }
-            }
-
-            this.closeLeftovers();
+            const endpoint = store.kind === 'leftovers' ? 'leftover' : 'prep';
+            const { stockItem } = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/recipes/${recipe.id}/${endpoint}`, payload));
+            this.store = null;
             this.playSuccessSound();
-            this.showTempStatus("Leftovers Created", this.selectedRecipe.title, 2000);
+            this.snackBar.open(store.kind === 'leftovers' ? 'Leftovers saved' : 'Saved to the freezer', 'Close', { duration: 3000 });
 
-        } catch (e) {
-            console.error("Leftover creation failed", e);
-            this.playErrorSound();
-            this.status = "Error";
-            this.snackBar.open("Failed to create leftovers", "Close");
-        }
-    }
-
-    // PREP METHODS
-    openPrep() {
-        if (!this.selectedRecipe) return;
-        this.showPrepModal = true;
-        this.prepState = 'OPTIONS';
-        this.prepQuantity = 1;
-        this.prepWeight = 0;
-        this.prepMode = 'QUANTITY';
-        this.numpadValue = '';
-
-        // Default expiration (+3 months for frozen)
-        const d = new Date();
-        d.setMonth(d.getMonth() + 3);
-        this.prepExpiration = d;
-    }
-
-    closePrep() {
-        this.showPrepModal = false;
-        this.stopScaleRead();
-    }
-
-    togglePrepMode() {
-        if (this.prepMode === 'QUANTITY') {
-            this.prepMode = 'WEIGHT';
-            this.startScaleRead();
-        } else {
-            this.prepMode = 'QUANTITY';
-            this.stopScaleRead();
-        }
-    }
-
-    openPrepWeigh() {
-        this.prepState = 'WEIGH';
-        this.startScaleRead();
-    }
-
-    openPrepQuantityPad() {
-        this.prepState = 'QUANTITY_PAD';
-        this.numpadValue = '';
-    }
-
-    openPrepExpiration() {
-        this.prepState = 'EXPIRATION';
-    }
-
-    openPrepPrintPrompt() {
-        this.prepState = 'PRINT_PROMPT';
-    }
-
-    backToPrepOptions() {
-        this.prepState = 'OPTIONS';
-        this.stopScaleRead();
-    }
-
-    async capturePrepWeight() {
-        const weight = await this.settledWeight();
-        if (weight === null) return;
-        this.prepWeight = weight;
-        this.backToPrepOptions();
-    }
-
-    confirmPrepQuantity() {
-        const val = parseInt(this.numpadValue);
-        if (!isNaN(val) && val > 0) {
-            this.prepQuantity = val;
-        }
-        this.backToPrepOptions();
-    }
-
-    setPrepExpiration(val: string) {
-        const today = new Date();
-        let d: Date | null = new Date();
-        d.setHours(0, 0, 0, 0);
-
-        switch (val) {
-            case '3m': d.setMonth(today.getMonth() + 3); break;
-            case '6m': d.setMonth(today.getMonth() + 6); break;
-            case '1y': d.setFullYear(today.getFullYear() + 1); break;
-            case '2y': d.setFullYear(today.getFullYear() + 2); break;
-            case 'none': d = null; break;
-            default: d = null;
-        }
-
-        this.prepExpiration = d;
-        this.backToPrepOptions();
-    }
-
-    async savePrep(printType: 'NONE' | 'SINGLE' | 'MATCH_QUANTITY') {
-        if (!this.selectedRecipe) return;
-
-        const payload: any = {
-            trackBy: this.prepMode === 'WEIGHT' ? 'weight' : 'quantity'
-        };
-
-        if (this.prepMode === 'WEIGHT') {
-            payload.quantity = this.prepWeight > 0 ? this.prepWeight : this.currentWeight;
-            payload.unit = 'g';
-        } else {
-            payload.quantity = this.prepQuantity;
-        }
-
-        if (this.prepExpiration) {
-            payload.customExpirationDate = toDateString(this.prepExpiration);
-        }
-
-        this.status = "Creating Prep...";
-
-        try {
-            const res = await firstValueFrom(this.http.post<any>(`${this.env.apiUrl}/recipes/${this.selectedRecipe.id}/prep`, payload));
-            const stockItem = res.stockItem;
-
-            if (printType !== 'NONE' && stockItem) {
-                this.status = "Printing Label(s)...";
-                let printCount = 1;
-
-                if (printType === 'MATCH_QUANTITY' && this.prepMode === 'QUANTITY') {
-                    printCount = payload.quantity;
-                }
-
-                this.labelService.printStockLabel(stockItem.id, this.labelSizeCode, printCount).subscribe();
+            if (labels && stockItem) {
+                this.labelService.printStockLabel(stockItem.id, this.labelSizeCode, labels).subscribe({
+                    error: e => this.failed('Saved, but the label did not print', e)
+                });
             }
-
-            this.closePrep();
-            this.playSuccessSound();
-            this.showTempStatus("Prep Created", this.selectedRecipe.title, 2000);
-
+            if (store.kind === 'leftovers' && this.activeMealPlanId) {
+                this.http.put(`${this.env.apiUrl}/meal-plan/${this.activeMealPlanId}`, { actualYield: quantity })
+                    .subscribe({ error: e => console.warn('Failed to update meal plan yield', e) });
+            }
         } catch (e) {
-            console.error("Prep creation failed", e);
-            this.playErrorSound();
-            this.status = "Error";
-            this.snackBar.open("Failed to create prep", "Close");
+            this.failed('That could not be saved. Try again', e);
+        } finally {
+            this.saving = false;
         }
     }
 }
