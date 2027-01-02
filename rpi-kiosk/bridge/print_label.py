@@ -94,11 +94,12 @@ def _fit_font(draw, text, max_width, start, minimum):
     return _font(minimum), minimum
 
 
-def _draw_wrapped_fit(draw, text, box, max_size=26, min_size=14):
+def _draw_wrapped_fit(draw, text, box, max_size=26, min_size=14, centered=False):
     """
     Draw text inside box (x, y, w, h) at the largest size that fits without
     breaking a word. Below min_size, the text is cut at the last line with an
-    ellipsis instead of shrinking further.
+    ellipsis instead of shrinking further. centered puts it in the middle of
+    the box, both ways.
     """
     x, y, w, h = box
     for size in range(max_size, min_size - 1, -1):
@@ -128,8 +129,38 @@ def _draw_wrapped_fit(draw, text, box, max_size=26, min_size=14):
             while last and _text_width(draw, last + "\u2026", font) > w:
                 last = last[:-1]
             lines[-1] = last.rstrip() + "\u2026"
+    if centered:
+        y += (h - len(lines) * line_h) // 2
     for i, line in enumerate(lines):
-        draw.text((x, y + i * line_h), line, font=font, fill='black')
+        indent = (w - _text_width(draw, line, font)) / 2 if centered else 0
+        draw.text((x + indent, y + i * line_h), line, font=font, fill='black')
+
+
+def draw_words_label(words, kind=None, date_str=None, square=True):
+    """
+    Somebody's own words, as large as they fit, and under them "Prepared Jan 1,
+    2027" when they want a date. The kiosk's preview (label-words.ts) works the
+    size out the same way.
+    """
+    width, height = (202, 202) if square else (696, 200)
+    margin = 6 if square else 24
+    img = Image.new('RGB', (width, height), color='white')
+    draw = ImageDraw.Draw(img)
+    words_h = height - margin * 2
+
+    if date_str:
+        try:
+            date_str = datetime.strptime(date_str, '%Y-%m-%d').strftime('%b %-d, %Y')
+        except ValueError:
+            pass
+        line = f"{kind} {date_str}" if kind else date_str
+        font, size = _fit_font(draw, line, width - margin * 2, 20 if square else 36, 12)
+        words_h -= int(size * 1.3)
+        draw.text(((width - _text_width(draw, line, font)) / 2, margin + words_h), line, font=font, fill='black')
+
+    _draw_wrapped_fit(draw, words, (margin, margin, width - margin * 2, words_h),
+                      max_size=84 if square else 130, min_size=16, centered=True)
+    return img
 
 
 def draw_square_label(qr_data, date_str, title, status=None, date_label='USE BY'):
@@ -240,7 +271,10 @@ def create_label_image(data):
                 lines.append(' '.join(current_line))
         return lines
 
-    if 'text' in data:
+    if data.get('words'):
+        img = draw_words_label(data['words'], data.get('type'), data.get('date'), data.get('size') == '23mm')
+
+    elif 'text' in data:
         height = 500
         img = Image.new('RGB', (width, height), color='white')
         draw = ImageDraw.Draw(img)
@@ -561,6 +595,30 @@ def create_label_image(data):
     
     return img
 
+class PrintProblem(Exception):
+    """Why nothing (more) came out, in words for the person waiting for it."""
+
+
+PROBLEMS = {
+    'No media when printing': 'there are no labels in the printer',
+    'End of media (die-cut size only)': 'the printer ran out of labels',
+    'Media cannot be fed (also when the media end is detected)': 'the printer ran out of labels or they are stuck',
+    'Replace media error': 'the wrong labels are in the printer',
+    'Cover opened while printing (Except QL-500)': "the printer's cover is open",
+    'Tape cutter jam': "the printer's cutter is jammed",
+}
+
+
+def print_problem(status):
+    """What went wrong with a copy, or None. send() says so only in its answer, it doesn't raise."""
+    if status.get('outcome') == 'printed':
+        return None
+    errors = (status.get('printer_state') or {}).get('errors') or []
+    if errors:
+        return PROBLEMS.get(errors[0], f"the printer reported: {errors[0]}")
+    return "the printer didn't confirm it"
+
+
 def print_label_cmd(args):
     try:
         with open(args.input_file, 'r') as f:
@@ -572,10 +630,9 @@ def print_label_cmd(args):
             data = data['data']
             
     except Exception as e:
-        logger.error(f"Failed to load input file: {e}")
-        return
+        raise PrintProblem(f"The label could not be read: {e}")
 
-    logger.info(f"Printing label for: {data.get('title') or data.get('text')}")
+    logger.info(f"Printing label for: {data.get('title') or data.get('words') or data.get('text')}")
     
     img = create_label_image(data)
     
@@ -630,12 +687,20 @@ def print_label_cmd(args):
         is_last = (i == copies - 1)
         instr = instructions_final if is_last else instructions_nocut
         logger.info(f"Sending copy {i+1} of {copies} (cut={'yes' if is_last and should_cut else 'no'})")
-        send(
-            instructions=instr, 
-            printer_identifier=args.printer, 
-            backend_identifier=args.backend, 
-            blocking=True
-        )
+        try:
+            status = send(
+                instructions=instr, 
+                printer_identifier=args.printer, 
+                backend_identifier=args.backend, 
+                blocking=True
+            )
+        except Exception as e:
+            logger.exception("Sending to the printer failed")
+            problem = "the label printer is off or unplugged" if 'not found' in str(e).lower() else f"the label printer can't be reached ({e})"
+        else:
+            problem = print_problem(status)
+        if problem:
+            raise PrintProblem(f"{i} of {copies} labels printed, then {problem}" if i else problem[0].upper() + problem[1:])
             
     logger.info("Print successful")
 
@@ -885,7 +950,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     if args.command == 'print':
-        print_label_cmd(args)
+        try:
+            print_label_cmd(args)
+        except PrintProblem as e:
+            print(f"PROBLEM: {e}", file=sys.stderr)  # server.js passes this line on
+            sys.exit(1)
     elif args.command == 'discover':
         discover_cmd(args)
     elif args.command == 'status':

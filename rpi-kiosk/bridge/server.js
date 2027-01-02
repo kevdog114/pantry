@@ -71,7 +71,7 @@ function processPrintQueue() {
     const jobStart = Date.now();
     console.log(`[PrintQueue] Processing job ${jobId} (${job.type}). Remaining in queue: ${printQueue.length}`);
 
-    exec(job.cmd, { timeout: 30000 }, (err, stdout, stderr) => {
+    exec(job.cmd, { timeout: job.timeout || 30000 }, (err, stdout, stderr) => {
         let success = true;
         let message = job.successMessage || 'Print successful';
         const elapsed = Date.now() - jobStart;
@@ -84,10 +84,10 @@ function processPrintQueue() {
                 console.error(`[PrintQueue]   stderr: ${stderr.trim()}`);
             }
             success = false;
-            message = stderr || err.message || 'Unknown print error';
+            message = stderr.match(/^PROBLEM: (.*)$/m)?.[1] || stderr || err.message || 'Unknown print error';
             if (err.signal === 'SIGTERM') {
                 message = 'Printer script timed out (hung). Check hardware connection.';
-                console.error(`[PrintQueue]   Note: Script timed out after 30s. USB device may be locked or printer offline.`);
+                console.error(`[PrintQueue]   Note: Script timed out after ${elapsed}ms. USB device may be locked or printer offline.`);
             }
             // Check for common USB errors
             if (stderr && stderr.includes('USB')) {
@@ -513,6 +513,7 @@ function connectSocket() {
                     cmd: `/opt/venv/bin/python3 print_label.py print ${tmpFile}`,
                     tmpFile,
                     requestId,
+                    timeout: 30000 + 3000 * (parseInt(dataObj.copies) || 1),
                     type: payload.type,
                     successMessage: 'Print successful',
                     onComplete: emitComplete

@@ -4,13 +4,14 @@
  * between streaming and non-streaming endpoints.
  */
 import prisma from '../lib/prisma';
-import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate } from '../lib/dates';
+import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate, today } from '../lib/dates';
+import { labelKind, spokenDay } from '../lib/spokenDay';
 import { isAudioTool, callAudioTool } from '../ai/mcp/homeAudio';
 import { readScale, showRecipe, tellScreen, turnStep, zeroScale } from '../services/KioskLink';
 import * as Photos from '../services/PhotoRequests';
 import { convertKitchen } from '../lib/kitchenUnits';
 import { WeatherService } from '../services/WeatherService';
-import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById } from "../controllers/labelPrinterController";
+import { printStockLabelById, printRecipeLabelById, printRecipeReceiptById, printPlainLabel } from "../controllers/labelPrinterController";
 import { sendNotificationToUser } from '../controllers/PushController';
 import {
     generateReceiptSteps,
@@ -889,6 +890,35 @@ async function runToolHandler(
                 const result = await printRecipeLabelById(io, args.recipeId, { copies });
                 if (!result.success) return { error: result.message };
                 return { message: `Printed ${copies} recipe label${copies > 1 ? 's' : ''}. Please confirm to the user.` };
+            }
+
+            case "printPlainLabel": {
+                const { io } = context;
+                if (!io) return { error: "Socket.io service unavailable" };
+                const words = typeof args.words === 'string' ? args.words.trim() : '';
+                const kind = labelKind(args.kind);
+                if (!words && !kind) return { error: "Nothing was printed. Ask the user what the label should say." };
+
+                // Someone misheard shouldn't use up the roll.
+                const copies = parseInt(args.copies ?? 1);
+                if (!(copies >= 1)) return { error: "Nothing was printed. Ask the user how many labels they want." };
+                if (copies > 10) return { error: `Nothing was printed: ${copies} is more than the 10 labels you can print at a time. Tell the user, and ask how many they want.` };
+
+                let date: string | undefined;
+                if (kind || args.day) {
+                    const ahead = kind === 'Best by';
+                    if (ahead && !args.day) return { error: "Nothing was printed. Ask the user for the best by date." };
+                    const now = await today();
+                    const day = spokenDay(String(args.day || 'today'), now, ahead);
+                    if (!day) return { error: `Nothing was printed: "${args.day}" is not a day. Ask the user which day to put on it.` };
+                    if (kind && !ahead && day > now) return { error: `Nothing was printed: ${day} is still to come, so it can't be ${kind.toLowerCase()} then. Pass the day in the user's own words, or ask them.` };
+                    date = day;
+                }
+
+                const result = await printPlainLabel(io, { words, type: kind, date, copies });
+                if (!result.success) return { error: `${result.message} Tell the user.` };
+                const day = date && new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+                return { message: `Printed ${copies} label${copies > 1 ? 's' : ''}: ${[words && `"${words}"`, [kind, day].filter(Boolean).join(' ')].filter(Boolean).join(', ')}. Tell the user what is on it${args.day ? ', with the date' : ''}; nothing else needs printing.` };
             }
 
             case "createCookingInstruction": {

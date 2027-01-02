@@ -350,6 +350,13 @@ footer .main { font-size: calc(46 * var(--u)); }
 .preview b { font: inherit; font-weight: 700; font-size: calc(108 * var(--u)); line-height: 1.1; text-align: center; }
 .preview .square { width: calc(300 * var(--u)); height: calc(300 * var(--u)); font-size: calc(33 * var(--u)); }
 .preview .square b { font-size: calc(60 * var(--u)); }
+/* --words is in the printer's dots: 696 across on the wide label, 202 on the square one */
+.preview .words { --dot: calc(840 / 696 * var(--u)); position: relative; overflow: hidden; }
+.preview .words.square { --dot: calc(400 / 202 * var(--u)); width: calc(400 * var(--u)); height: calc(400 * var(--u)); }
+.preview .words b { font-size: calc(var(--words) * var(--dot)); line-height: 1.08; white-space: nowrap; }
+.preview .words span { font-weight: 700; font-size: calc(36 * var(--dot)); line-height: 1; }
+.preview .words.square span { position: absolute; bottom: calc(9 * var(--dot)); font-size: calc(18 * var(--dot)); }
+.preview .words.square:has(span) b { margin-bottom: calc(26 * var(--dot)); }
 
 .options { height: calc(148 * var(--u)); display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: calc(12 * var(--u)); }
 .options > button { text-align: center; font-size: calc(46 * var(--u)); }

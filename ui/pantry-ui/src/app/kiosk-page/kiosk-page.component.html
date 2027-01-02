@@ -194,17 +194,26 @@
         </header>
         <div class="body labels">
             <div class="kinds">
-                <button *ngFor="let kind of labelKinds" [class.on]="labelKind === kind" [attr.aria-pressed]="labelKind === kind" (click)="labelKind = kind">{{ kind }}</button>
+                <button *ngFor="let kind of labelKinds" [class.on]="!customLabel && labelKind === kind" [attr.aria-pressed]="!customLabel && labelKind === kind" (click)="pickLabel(kind)">{{ kind }}</button>
+                <button [class.on]="customLabel" [attr.aria-pressed]="customLabel" (click)="pickCustom()">Custom</button>
             </div>
             <div class="make">
                 <div class="preview">
                     <!-- As the printer lays it out (print_label.py) -->
-                    <div *ngIf="labelSizeCode !== '23mm'"><b>{{ labelDate | date:'yyyy-MM-dd' }}</b><span>{{ labelKind }}</span></div>
-                    <div *ngIf="labelSizeCode === '23mm'" class="square"><b>{{ labelDate | date:'MMM d' }}<br>{{ labelDate | date:'yyyy' }}</b><span>{{ labelKind }}</span></div>
+                    <div *ngIf="customLabel && fitted" class="words" [class.square]="labelSizeCode === '23mm'" [style.--words]="fitted.size">
+                        <b><ng-container *ngFor="let line of fitted.lines">{{ line }}<br></ng-container></b>
+                        <span *ngIf="customDated">Prepared {{ currentDate | date:'MMM d, y' }}</span>
+                    </div>
+                    <div *ngIf="!customLabel && labelSizeCode !== '23mm'"><b>{{ labelDate | date:'yyyy-MM-dd' }}</b><span>{{ labelKind }}</span></div>
+                    <div *ngIf="!customLabel && labelSizeCode === '23mm'" class="square"><b>{{ labelDate | date:'MMM d' }}<br>{{ labelDate | date:'yyyy' }}</b><span>{{ labelKind }}</span></div>
                 </div>
                 <div class="options">
-                    <button [class.on]="!labelDay" [attr.aria-pressed]="!labelDay" (click)="labelDay = null">Today</button>
-                    <button [class.on]="labelDay" [attr.aria-pressed]="!!labelDay" (click)="openLabelDay()">{{ labelDay ? dayName(labelDay) : 'Another day' }}</button>
+                    <ng-container *ngIf="customLabel">
+                        <button (click)="typingWords = true">Change words</button>
+                        <button [class.on]="customDated" [attr.aria-pressed]="customDated" (click)="toggleCustomDate()">Add today’s date</button>
+                    </ng-container>
+                    <button *ngIf="!customLabel" [class.on]="!labelDay" [attr.aria-pressed]="!labelDay" (click)="labelDay = null">Today</button>
+                    <button *ngIf="!customLabel" [class.on]="labelDay" [attr.aria-pressed]="!!labelDay" (click)="openLabelDay()">{{ labelDay ? dayName(labelDay) : 'Another day' }}</button>
                     <div class="copies">
                         <button (click)="labelCopies = labelCopies - 1" [disabled]="labelCopies <= 1" aria-label="Fewer copies"><mat-icon>remove</mat-icon></button>
                         <span><b>{{ labelCopies }}</b>{{ labelCopies === 1 ? 'copy' : 'copies' }}</span>
@@ -215,6 +224,7 @@
         </div>
         <footer><button class="main" (click)="printLabel()" [disabled]="saving"><mat-icon>print</mat-icon>{{ saving ? 'Printing' : 'Print' }}</button></footer>
     </section>
+    <app-kiosk-label-words *ngIf="viewState === 'LABELS' && typingWords" [text]="customWords" (done)="setWords($event)" (closed)="closeWords()"></app-kiosk-label-words>
 
     <!-- UTILITIES -->
     <section *ngIf="viewState === 'UTILITIES'" class="screen white">

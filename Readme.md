@@ -56,6 +56,7 @@ The primary goals of this project are:
    1. [x] Label Printing (Brother Label Printers)
       - Dynamic label sizing
       - Modifier labels (e.g., "Opened", "Frozen")
+      - Plain labels by voice ("print 4 labels prepared today", "a label that says spicy") or from the kiosk's Labels screen
    2. [x] Raspberry Pi Kiosk capability
    3. [x] Home Assistant Integration (Display control)
    4. [ ] Arduino-based scale (Planned)

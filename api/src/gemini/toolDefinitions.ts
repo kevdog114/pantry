@@ -497,6 +497,19 @@ export const otherToolDefinitions = [
         }
     },
     {
+        name: "printPlainLabel",
+        description: "Print plain stickers on the label printer: a dated one ('4 labels prepared today': kind), the user's own words ('a label that says spicy': words), or words with a date under them (both). Needs no product or recipe, so don't look one up. Call it once per different label and use copies for more of the same. Say nothing about printing until it has answered.",
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                words: { type: SchemaType.STRING, description: "The user's own text for it, capitalized like a title, e.g. 'Spicy'. Never the kind or the day. Omit when they only want a dated label." },
+                kind: { type: SchemaType.STRING, description: "What happened or happens on the day, in the user's own word: 'prepared', 'made', 'opened', 'thawed', 'frozen', 'best by', 'use by', 'expires'. Always pass it when they said one, also together with words. Omit when they want no date." },
+                day: { type: SchemaType.STRING, description: "The day in the user's own words, e.g. 'yesterday', 'this morning', 'next Friday', 'March 3', '3 days ago'. Do not turn it into a date yourself. Omit for today." },
+                copies: { type: SchemaType.INTEGER, description: "How many, as the user said it (default 1)" }
+            }
+        }
+    },
+    {
         name: "createCookingInstruction",
         description: "Save cooking instructions for a product (e.g., Microwave, Oven methods from package).",
         parameters: {
