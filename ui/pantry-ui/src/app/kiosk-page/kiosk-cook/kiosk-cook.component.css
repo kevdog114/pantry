@@ -204,3 +204,10 @@ nav button {
 }
 
 nav .ask { background: var(--line); }
+
+/* The amount the other way, after the ingredient when there is room */
+.item small {
+    color: var(--dim);
+    font-size: 0.9em;
+    white-space: nowrap;
+}

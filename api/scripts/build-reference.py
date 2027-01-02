@@ -64,7 +64,8 @@ def weights(folder):
             rest = re.sub(rf'^{unit}(es|ves|s)?\b', '', text, flags=re.I)
         portions.setdefault(r['fdc_id'], []).append([unit, rest.strip(' ,()'), round(grams / amount, 2)])
     skip = {'3', '8', '21', '22', '25', '35', '36'}  # baby food, fast food, restaurant meals...
-    return [{'name': f['description'], 'weights': portions[f['fdc_id']]}
+    # produce: what is bought by the piece, fruit, vegetables and eggs
+    return [{'name': f['description'], **({'produce': True} if f['food_category_id'] in ('9', '11') or f['description'].startswith('Egg, whole, raw') else {}), 'weights': portions[f['fdc_id']]}
             for f in read('food.csv') if f['fdc_id'] in portions and f['food_category_id'] not in skip]
 
 

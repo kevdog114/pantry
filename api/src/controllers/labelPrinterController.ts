@@ -1,3 +1,4 @@
+import { fillEquivalents } from '../services/Equivalents';
 import { NextFunction, Response, Request } from "express";
 import prisma from '../lib/prisma';
 import { Server } from 'socket.io';
@@ -450,6 +451,8 @@ export const printShoppingList = async (req: Request, res: Response, next: NextF
 
 /** Print a saved recipe: ingredients, steps, safe temperatures and a QR code. */
 export const printRecipeReceiptById = async (io: any, recipeId: number): Promise<LabelPrintResult> => {
+    // Mostly done already. The printer doesn't wait long for the rest.
+    await Promise.race([fillEquivalents(recipeId), new Promise(r => setTimeout(r, 8000))]);
     const recipe = await prisma.recipe.findUnique({
         where: { id: recipeId },
         include: {
@@ -471,7 +474,8 @@ export const printRecipeReceiptById = async (io: any, recipeId: number): Promise
             yield: recipe.yield,
             items: recipe.ingredients.map(ing => ({
                 name: ing.notes ? `${ing.name} (${ing.notes})` : ing.name,
-                quantity: [ing.amount, ing.unit].filter(v => v !== null && v !== undefined && v !== '').join(' ')
+                quantity: [ing.amount, ing.unit?.replace(/^grams?\b/i, 'g').replace(/^tablespoons?\b/i, 'tbsp').replace(/^teaspoons?\b/i, 'tsp')].filter(v => v !== null && v !== undefined && v !== '').join(' ')
+                    + (ing.equivalent ? ` (${ing.equivalent})` : '')
             })),
             steps: await getReceiptSteps(recipe),
             safeTemps: await getSafeTemps(recipe),

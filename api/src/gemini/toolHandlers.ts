@@ -3,6 +3,7 @@
  * This module consolidates all tool execution logic to avoid duplication
  * between streaming and non-streaming endpoints.
  */
+import { fillEquivalents } from '../services/Equivalents';
 import prisma from '../lib/prisma';
 import { calendarDateFromToday, getTimezone, parseCalendarDate, storedDate, today } from '../lib/dates';
 import { labelKind, spokenDay } from '../lib/spokenDay';
@@ -629,6 +630,7 @@ async function runToolHandler(
                     }
                 });
 
+                void fillEquivalents(newRecipe.id);
                 // Trigger AI enrichment in background
                 try {
                     const mappedSteps = (args.steps || []).map((s: string) => ({ instruction: s }));

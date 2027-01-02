@@ -21,6 +21,8 @@ export interface Recipe {
         name: string;
         amount?: number;
         unit?: string;
+        /** The same amount the other way: "240 g" for 2 cups */
+        equivalent?: string | null;
         productId?: number;
         product?: any; // Avoiding circular dependency for now, or use Product type if available
     }[];

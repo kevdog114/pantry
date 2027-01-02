@@ -138,7 +138,7 @@ export class RecipePdfService {
             yield: recipe.yield || undefined,
             ingredients: recipe.ingredients?.map(i => {
                 let text = i.name;
-                if (i.amount) text += ` - ${i.amount} ${i.unit || ''}`;
+                if (i.amount) text += ` - ${i.amount} ${i.unit || ''}${i.equivalent ? ` (${i.equivalent})` : ''}`;
                 return text;
             }) || [],
             instructions: recipe.steps?.map(s => s.description) || [],
