@@ -47,9 +47,10 @@ export class SipService {
         this.socketService.fromEvent<SipCallState>('sip_call_state').subscribe((state: SipCallState) => {
             console.log('SIP Call State:', state);
             this._callState.next(state);
+            // Answered or over: either way it isn't ringing any more
+            if (state.state === 'CONFIRMED' || state.state === 'DISCONNECTED') this._incomingCall.next(null);
             if (state.state === 'DISCONNECTED') {
-                this._incomingCall.next(null);
-                setTimeout(() => this._callState.next(null), 3000);
+                setTimeout(() => { if (this._callState.value === state) this._callState.next(null); }, 3000);
             }
         });
 

@@ -119,6 +119,8 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
     pbxConfig: SipConfig | null = null;
     callState: SipCallState | null = null;
     incomingCall: SipIncomingCall | null = null;
+    /** Who the call is with: their number. */
+    private caller = '';
     dialNumber: string = '';
 
     // COOK Logic
@@ -246,24 +248,7 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
             this.sipService.incomingCall$.subscribe(call => {
                 this.ngZone.run(() => {
                     this.incomingCall = call;
-                    if (call) {
-                        // Auto answer or show overlay?
-                        // User requirement: "automatically put it on speaker and display... overlay"
-                        // This implies answering.
-                        // But we wait for user to confirm? No "automatically put it on speaker".
-                        // Wait, if we answer, we are CONNECTED.
-                        // Does "put on speaker" mean answer? Usually yes.
-                        // I will trigger answer.
-
-                        // But if I auto-answer, I should probably wait a split second?
-                        // Actually, let's implement the overlay first.
-                        // If I answer immediately, the overlay shows "Connected" with "Hangup".
-                        // I'll auto-answer if not already active.
-                        if (!this.callState || this.callState.state === 'DISCONNECTED') {
-                            console.log("Auto answering call on speaker");
-                            // this.answerCall(); // Uncomment to enable auto-answer
-                        }
-                    }
+                    if (call) this.caller = call.remote_uri.match(/sips?:([^@>]+)/)?.[1] || call.remote_uri;
                 });
             });
         }
@@ -410,12 +395,11 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
     }
 
     get callerName(): string {
-        const number = this.incomingCall?.remote_uri.match(/sips?:([^@>]+)/)?.[1] || this.incomingCall?.remote_uri || this.dialNumber;
-        return this.pbxConfig?.extensions?.find(e => e.number === number)?.name || number;
+        return this.pbxConfig?.extensions?.find(e => e.number === this.caller)?.name || this.caller;
     }
 
     dial(number: string) {
-        this.dialNumber = number;
+        this.dialNumber = this.caller = number;
         const kIdStr = localStorage.getItem('kiosk_id');
         if (!kIdStr) return;
         this.sipService.dial(parseInt(kIdStr), number);
