@@ -22,6 +22,7 @@ export class KioskCookComponent {
             const { unit, note } = shortUnit(i.unit);
             return {
                 amount: [this.amount(i.amount), unit].filter(Boolean).join(' '),
+                equivalent: i.amount && i.equivalent || '',
                 name: [i.name, note].filter(Boolean).join(' ')
             };
         });
@@ -50,7 +51,7 @@ export class KioskCookComponent {
 
     @ViewChild('stepText') private stepText?: ElementRef<HTMLElement>;
 
-    ingredients: { amount: string, name: string }[] = [];
+    ingredients: { amount: string, equivalent: string, name: string }[] = [];
     steps: string[] = [];
 
     get isLast(): boolean { return this.step >= this.steps.length - 1; }

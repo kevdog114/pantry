@@ -6,8 +6,8 @@ import { askForJson } from './askForJson';
  * language model only picks which food is meant; the weights are the USDA's.
  */
 
-interface Weighed { name: string; weights: Array<[unit: string, detail: string, grams: number]>; }
-export interface Weight { grams: number; source: string; }
+interface Weighed { name: string; produce?: boolean; weights: Array<[unit: string, detail: string, grams: number]>; }
+export interface Weight { grams: number; source: string; produce: boolean; }
 
 const foods = reference<Weighed>('food-weights');
 /** "An onion", with no size said, is a medium one. */
@@ -46,11 +46,18 @@ ${found.map((f, i) => `${i + 1}: ${f.name}`).join('\n')}
 Which one is this ingredient, as a home cook in the US means it? Unless it says otherwise that is the ordinary kind, raw and uncooked (canned or bottled for things sold that way), not a reduced-fat, imitation or meatless version.
 Another variety of the same food is fine. Another food is not: sesame butter is not sesame seeds, and kosher salt is not table salt.
 Answer with one JSON object: {"id": the id, or null if none of them is this ingredient}`);
-    return found[Number(id) - 1] ?? null;
+    const food = found[Number(id) - 1];
+    if (!food) return null;
+    // Asked to choose, the model takes the nearest one even when none is right
+    const { same } = await askForJson('gemini_product_match', `A recipe asks for "${ingredient}". Is "${food.name}" that food in that form, so that a cup of each weighs about the same?
+A variety, brand or flavor of it is the same. Another food, or fresh for dried, whole for ground, cooked for raw, is not. How it gets cut (chopped, shredded, sliced, minced) doesn't matter: raw carrots are shredded carrots.
+Answer with one JSON object: {"same": true or false}`);
+    return same === true ? food : null;
 }
 
 function pick(food: Weighed, unit: string, said: string): Weight | null {
-    const words = foodWords(said);
+    // Recipes and the USDA have different words for the same cut
+    const words = foodWords(said).flatMap(w => w === 'shredded' ? [w, 'grated'] : w === 'diced' || w === 'minced' ? [w, 'chopped'] : [w]);
     const cut = (detail: string) => foodWords(detail).some(w => words.includes(w)) ? 0 : detail ? /chopped|diced|sliced|whole|shredded/.test(detail) ? 1 : 2 : 0.5;
     const first = (units: string[]) => food.weights.filter(([u]) => units.includes(u))
         .sort((a, b) => units.indexOf(a[0]) - units.indexOf(b[0]) || cut(a[1]) - cut(b[1]))[0];
@@ -58,6 +65,7 @@ function pick(food: Weighed, unit: string, said: string): Weight | null {
     if (!found) return null;
     const [measure, detail, grams] = found;
     return {
+        produce: !!food.produce,
         grams: unit in ML ? grams * ML[unit] / ML[measure] : grams,
         source: `${food.name}: 1 ${[measure, detail].filter(Boolean).join(', ')} is ${grams} g`
     };

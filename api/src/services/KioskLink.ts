@@ -60,7 +60,7 @@ export async function describeScreen(userId?: number): Promise<string> {
     if (!recipe) return NO_RECIPE;
 
     const ingredients = recipe.ingredients.length
-        ? recipe.ingredients.map(i => `- ${[i.amount, i.unit, i.name].filter(v => v !== null && v !== '').join(' ')}${i.notes ? ` (${i.notes})` : ''}`).join('\n')
+        ? recipe.ingredients.map(i => `- ${[i.amount, i.unit, i.name].filter(v => v !== null && v !== '').join(' ')}${i.equivalent ? ` = ${i.equivalent}` : ''}${i.notes ? ` (${i.notes})` : ''}`).join('\n')
         : recipe.ingredientText || 'none listed';
     const text = [
         `Recipe: ${recipe.name} (ID ${recipe.id})`,

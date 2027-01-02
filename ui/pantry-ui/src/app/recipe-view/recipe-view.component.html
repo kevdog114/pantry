@@ -136,6 +136,7 @@
                                 </ng-template>
 
                                 <span *ngIf="ing.amount"> - {{ ing.amount }} {{ing.unit}}</span>
+                                <span *ngIf="ing.amount && ing.equivalent" class="equivalent"> ({{ ing.equivalent }})</span>
                             </span>
                         </li>
                         <li *ngIf="(!recipe.ingredients || recipe.ingredients.length === 0)" class="empty-state">No

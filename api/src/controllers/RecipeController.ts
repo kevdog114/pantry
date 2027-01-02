@@ -1,5 +1,6 @@
 import { NextFunction, Response, Request } from "express";
 import prisma from '../lib/prisma';
+import { fillEquivalents } from '../services/Equivalents';
 import { generateReceiptSteps, determineSafeCookingTemps, determineQuickActions } from '../services/RecipeAIService';
 
 export const getAll = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
@@ -88,6 +89,8 @@ export const create = async (req: Request, res: Response, next: NextFunction): P
             safeTemps: true
         }
     });
+
+    void fillEquivalents(recipe.id);
 
     // Generate Receipt Steps & Safe Temps
     try {
@@ -189,6 +192,7 @@ export const getById = async (req: Request, res: Response, next: NextFunction): 
         return;
     }
 
+    if (recipe.ingredients.some(i => i.equivalent === null)) void fillEquivalents(recipe.id);
     res.send(mapToResponse(recipe));
 }
 
@@ -261,6 +265,8 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
                 safeTemps: true
             }
         });
+
+        void fillEquivalents(recipe.id);
 
         // Generate AI Content
         try {
@@ -339,6 +345,7 @@ const mapToResponse = (recipe: any) => {
             name: ing.name,
             amount: ing.amount,
             unit: ing.unit,
+            equivalent: ing.equivalent || null,
             productId: ing.productId,
             product: ing.product // Pass full product if needed (title, etc)
         })) || [],

@@ -10,7 +10,7 @@
 <div class="body">
     <section class="ingredients" [class.many]="ingredients.length > 7">
         <h2>Ingredients</h2>
-        <div class="item" *ngFor="let i of ingredients"><b>{{ i.amount }}</b><span>{{ i.name }}</span></div>
+        <div class="item" *ngFor="let i of ingredients"><b>{{ i.amount }}</b><span>{{ i.name }} <small *ngIf="i.equivalent">{{ i.equivalent }}</small></span></div>
         <p class="plain" *ngIf="!ingredients.length">{{ recipe.ingredientText || 'None listed' }}</p>
     </section>
 

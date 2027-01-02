@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import prisma from '../lib/prisma';
 import { getAIClient } from '../ai';
+import { fillEquivalents } from './Equivalents';
 import { cleanJson, getModelName } from '../controllers/GeminiController';
 import { sameName } from '../lib/intake';
 import { numbersIn } from '../lib/receiptSteps';
@@ -194,6 +195,7 @@ export function save(job: RecipeImport, index: number, draft: Draft): Promise<nu
             }
         });
         job.recipes[index].savedId = recipe.id;
+        void fillEquivalents(recipe.id);
         void addExtras(recipe.id);
         return recipe.id;
     })();

@@ -236,6 +236,7 @@ model RecipeProduct {
   unitOfMeasure   UnitOfMeasure? @relation("UnitOfMeasureForIngredients", fields: [unitOfMeasureId], references: [id])
   
   notes           String?
+  equivalent      String?       // The amount the other way, "240 g" for 2 cups. "" when there is none, null until looked up
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 }
