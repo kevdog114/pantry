@@ -1,6 +1,6 @@
 {
   "name": "api3",
-  "version": "1.38.1",
+  "version": "1.39.0",
   "main": "index.js",
   "scripts": {
     "build-ts": "tsc",
