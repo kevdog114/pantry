@@ -98,6 +98,8 @@ COPY bridge/receipt_printer.py .
 COPY bridge/mqtt_bridge.py .
 COPY bridge/scale_bridge.py .
 COPY bridge/sip_bridge.py .
+# The one baresip comes with is somebody saying "the phone is ringing"
+COPY bridge/ring.wav /usr/share/baresip/ring.wav
 COPY bridge/flash_tool.py .
 
 # Copy Firmware (requires context to include arduino folder)
