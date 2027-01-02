@@ -521,7 +521,9 @@ const getSafeTemps = async (recipe: any): Promise<{ item: string, temperature: s
 
     if (safeTemps.length === 0 && !recipe.noSafeTemps && recipe.ingredients.length > 0) {
         try {
-            safeTemps = await determineSafeCookingTemps(recipe.ingredients);
+            const found = await determineSafeCookingTemps(recipe.ingredients);
+            if (!found) return [];
+            safeTemps = found;
             await prisma.recipe.update({
                 where: { id: recipe.id },
                 data: safeTemps.length > 0
