@@ -11,6 +11,7 @@ import * as CookbookController from "./controllers/CookbookController";
 
 import * as ImageController from "./controllers/ImageController";
 import * as PhotoRequestController from "./controllers/PhotoRequestController";
+import * as RecipeImportController from './controllers/RecipeImportController';
 import * as StockItemController from "./controllers/StockItemController";
 import * as IntakeController from "./controllers/IntakeController";
 import * as TagsController from "./controllers/TagsController";
@@ -256,6 +257,11 @@ app.post("/recipes", RecipeController.create);
 app.get("/recipes/:id", RecipeController.getById);
 app.put("/recipes/:id", RecipeController.update);
 app.delete("/recipes/:id", RecipeController.deleteById);
+app.post("/recipe-imports", RecipeImportController.create);
+app.get("/recipe-imports/:id", RecipeImportController.show);
+app.post("/recipe-imports/:id/save", RecipeImportController.save);
+app.get("/recipes/:id/needs", RecipeImportController.needs);
+app.post("/recipes/:id/show", RecipeImportController.showInKitchen);
 app.post("/recipes/:id/leftover", LeftoverController.create);
 app.post("/recipes/:id/prep", PrepController.create);
 

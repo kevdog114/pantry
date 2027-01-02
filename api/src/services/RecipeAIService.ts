@@ -184,7 +184,7 @@ export async function determineQuickActions(recipeTitle: string, ingredients: an
         const prompt = `
         Analyze the following recipe and identify "Quick Actions" that would be useful for a cook in a kiosk environment.
         Quick Action Types:
-        1. "timer": Explicit cooking durations. Value should be in minutes (e.g. "10", "10-12"). 
+        1. "timer": Explicit cooking durations. Value is always in minutes, only the number or range (e.g. "10", "10-12"). Convert hours: "2 hours" is "120", "1 1/2 hours" is "90".
         2. "weigh": Weighing ingredients. Value should be in grams (e.g. "200", "500").
 
         Return ONLY a JSON array of objects with 'name', 'type', and 'value'.
@@ -213,7 +213,8 @@ export async function determineQuickActions(recipeTitle: string, ingredients: an
         try {
             const data = JSON.parse(jsonString);
             if (Array.isArray(data)) {
-                return data;
+                // "12-18 hours" would become a timer of 12 minutes.
+                return data.filter(a => a?.type !== 'timer' || /^\s*\d+(\.\d+)?(\s*[-–]\s*\d+(\.\d+)?)?\s*(m|min|mins|minutes?)?\s*$/i.test(String(a.value)));
             }
             return [];
         } catch (e) {
