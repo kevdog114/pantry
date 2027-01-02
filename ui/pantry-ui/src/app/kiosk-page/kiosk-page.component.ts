@@ -20,6 +20,8 @@ import { KioskHomeComponent, HomeTarget } from './kiosk-home/kiosk-home.componen
 import { KioskShoppingComponent } from './kiosk-shopping/kiosk-shopping.component';
 import { KioskGroceriesComponent } from './kiosk-groceries/kiosk-groceries.component';
 import { Panel, Scale } from './kiosk-panel';
+import { KioskLabelWordsComponent } from './kiosk-label-words/kiosk-label-words.component';
+import { FittedWords, fitWords } from './kiosk-label-words/fit-words';
 import { KioskPhotoComponent } from './kiosk-photo/kiosk-photo.component';
 import { PhotoRequest, PhotoService, PhotoWish } from '../services/photo.service';
 import { KioskKeypadComponent } from './kiosk-keypad/kiosk-keypad.component';
@@ -46,8 +48,10 @@ type ViewState = 'MAIN' | 'INVENTORY_MENU' | 'UTILITIES' | 'SCALE' | 'COOK' | 'T
         KioskCookComponent,
         KioskKeypadComponent,
         KioskShoppingComponent,
-        KioskGroceriesComponent
-    , KioskPhotoComponent],
+        KioskGroceriesComponent,
+        KioskPhotoComponent,
+        KioskLabelWordsComponent
+    ],
     providers: [
         // At the top: the buttons people press next are along the bottom.
         { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { verticalPosition: 'top', panelClass: 'kiosk-message' } },
@@ -107,6 +111,12 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
     labelSizeCode: string = 'continuous';
 
     labelKinds = ['Prepared', 'Opened', 'Thawed', 'Frozen', 'Best by'];
+    /** Somebody's own words on the label, with or without the day it was made. */
+    customLabel = false;
+    customWords = '';
+    customDated = false;
+    typingWords = false;
+    fitted: FittedWords | null = null;
     labelKind = 'Prepared';
     /** null for today, whatever day that is when it prints. */
     labelDay: Date | null = null;
@@ -992,6 +1002,42 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         this.labelKind = 'Prepared';
         this.labelDay = null;
         this.labelCopies = 1;
+        this.customLabel = this.customDated = this.typingWords = false;
+        this.customWords = '';
+    }
+
+    pickLabel(kind: string) {
+        this.customLabel = false;
+        this.labelKind = kind;
+    }
+
+    pickCustom() {
+        this.customLabel = true;
+        if (this.customWords) this.fitCustom(); else this.typingWords = true;
+    }
+
+    setWords(words: string) {
+        this.customWords = words;
+        this.typingWords = false;
+        this.fitCustom();
+    }
+
+    closeWords() {
+        this.typingWords = false;
+        if (!this.customWords) this.customLabel = false;
+    }
+
+    toggleCustomDate() {
+        this.customDated = !this.customDated;
+        this.fitCustom();
+    }
+
+    private fitCustom() {
+        const pen = document.createElement('canvas').getContext('2d')!;
+        this.fitted = fitWords(this.customWords, this.labelSizeCode === '23mm', this.customDated, (text, size) => {
+            pen.font = `700 ${size}px Arial, 'Liberation Sans', sans-serif`;
+            return pen.measureText(text).width;
+        });
     }
 
     get labelDate(): Date {
@@ -1006,11 +1052,16 @@ export class KioskPageComponent implements OnInit, OnDestroy, Scale {
         if (this.saving) return;
         const copies = this.labelCopies;
         this.saving = true;
-        this.labelService.printQuickLabel(this.labelKind, this.labelDay || new Date(), this.labelSizeCode, copies)
+        (this.customLabel
+            ? this.labelService.printWords(this.customWords, this.customDated ? new Date() : null, this.labelSizeCode, copies)
+            : this.labelService.printQuickLabel(this.labelKind, this.labelDay || new Date(), this.labelSizeCode, copies))
             .pipe(finalize(() => this.saving = false))
             .subscribe({
                 next: () => this.snackBar.open(copies === 1 ? 'Label printed' : `${copies} labels printed`, 'Close', { duration: 2000 }),
-                error: e => this.failed('The label did not print', e)
+                error: e => {
+                    const why = String(e?.error?.message || '').replace(/^Print failed: /, '');
+                    this.failed(why && why.length < 90 ? `Not printed. ${why}` : 'The label did not print', e);
+                }
             });
     }
 

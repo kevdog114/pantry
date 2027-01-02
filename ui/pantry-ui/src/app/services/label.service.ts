@@ -27,6 +27,16 @@ export class LabelService {
     });
   }
 
+  /** Somebody's own words; with a date, "Prepared" and that date under them. */
+  printWords(words: string, prepared: Date | null, size: string, copies: number): Observable<any> {
+    return this.http.post(`${this.apiUrl}/labels/quick-print`, {
+      words,
+      ...(prepared && { type: 'Prepared', date: toDateString(prepared) }),
+      size,
+      copies
+    });
+  }
+
   printModifierLabel(action: string, date: string, expiration: string, copies: number = 1, size: string = 'continuous'): Observable<any> {
     return this.http.post(`${this.apiUrl}/labels/modifier`, { action, date, expiration, copies, size });
   }

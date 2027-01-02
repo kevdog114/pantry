@@ -43,6 +43,7 @@ export const toolDisplayNames: Record<string, string> = {
     printReceipt: "Sending to printer...",
     printProductLabel: "Printing label...",
     printRecipeLabel: "Printing label...",
+    printPlainLabel: "Printing label...",
     createCookingInstruction: "Saving cooking instructions...",
     sendPushNotification: "Sending notification...",
     getTimers: "Loading timers...",

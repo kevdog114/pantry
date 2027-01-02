@@ -39,7 +39,7 @@ const sendPrintCommandAndWait = async (targetSocket: any, payload: any): Promise
             const elapsed = Date.now() - startTime;
             console.error(`[Print] TIMEOUT after ${elapsed}ms for ${printType} (id=${requestId.slice(0, 8)}), socket=${socketId}, queue depth: ${printJobQueue.length}`);
             resolve({ success: false, message: "Print command timed out (no response from device)." });
-        }, 30000); // 30 second timeout (increased for queued jobs)
+        }, 32000 + 3000 * (Number(payload.data?.copies) || 1)); // Just longer than the bridge gives the job
 
         const listener = (data: any) => {
             if (data && data.requestId === requestId) {
@@ -129,47 +129,36 @@ const findTargetSocket = async (io: any, deviceType: string = 'PRINTER'): Promis
 }
 
 
+/** A dated label ("Prepared, Jan 1"), somebody's own words, or both. Nothing to scan, nothing saved. */
+export const printPlainLabel = async (
+    io: any,
+    label: { type?: string; date?: string; words?: string; size?: string; copies?: number }
+): Promise<LabelPrintResult> => {
+    // The printer's font has no emoji; they would come out as empty boxes.
+    const words = (label.words || '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (label.words && !words) return { success: false, message: "There are no words to print.", status: 400 };
+
+    const targetSocket = await findTargetSocket(io);
+    if (!targetSocket) return { success: false, message: "No online label printers found.", status: 503 };
+
+    const dated = words ? { type: label.type, date: label.date } : { type: label.type || "Label", date: label.date || await today() };
+    const result = await sendQueuedPrint(targetSocket, {
+        type: 'QUICK_LABEL',
+        data: { ...dated, words: words || undefined, size: label.size || await detectLabelSize(), copies: label.copies || 1 }
+    });
+    return result.success
+        ? { success: true, message: "Print successful.", status: 200 }
+        : { success: false, message: "Print failed: " + result.message, status: 500 };
+}
+
 export const printQuickLabel = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
     try {
-        const { type, date, size, copies } = req.body;
-        const io = req.app.get('io');
-
-        const targetSocket = await findTargetSocket(io);
-
-        if (!targetSocket) {
-            res.status(503).json({ message: "No online label printers found." });
-            return;
-        }
-
-        const payload = {
-            type: 'QUICK_LABEL',
-            data: {
-                type: type || "Label",
-                date: date || await today(),
-                size: size || 'continuous',
-                copies: copies || 1
-            }
-        };
-
-        // Use queue to serialize prints
-        const resultPromise = new Promise<{ success: boolean, message: string }>((resolve) => {
-            enqueuePrint(async () => {
-                const result = await sendPrintCommandAndWait(targetSocket, payload);
-                resolve(result);
-            });
-        });
-
-        const result = await resultPromise;
-
-        if (result.success) {
-            res.json({ success: true, message: "Print successful." });
-        } else {
-            res.status(500).json({ success: false, message: "Print failed: " + result.message });
-        }
-
+        const { type, date, words, size, copies } = req.body;
+        const result = await printPlainLabel(req.app.get('io'), { type, date, words, size: size || 'continuous', copies });
+        res.status(result.status).json({ success: result.success, message: result.message });
     } catch (e) {
         console.error('Error printing quick label', e);
-        res.status(500).json({ message: "Failed to print test label" });
+        res.status(500).json({ message: "Failed to print the label" });
     }
 }
 
