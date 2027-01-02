@@ -617,12 +617,12 @@ export const kitchenToolDefinitions = [
     },
     {
         name: "convertMeasurement",
-        description: "Convert a cooking amount between units, including volume to weight for an ingredient (cups of flour to grams). Always use this instead of working it out yourself.",
+        description: "Convert a cooking amount between units, including volume to weight for an ingredient (cups of flour to grams) and what whole ones weigh (2 medium onions, 3 cloves of garlic). Always use this instead of working it out yourself.",
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
                 amount: { type: SchemaType.NUMBER, description: "Amount as a decimal: 1.5 for one and a half" },
-                fromUnit: { type: SchemaType.STRING, description: "tsp, tbsp, fl oz, cup, pint, quart, ml, l, g, kg, oz, lb, or stick (of butter)" },
+                fromUnit: { type: SchemaType.STRING, description: "tsp, tbsp, fl oz, cup, pint, quart, ml, l, g, kg, oz, lb, stick (of butter), or for whole ones piece, small, medium, large, clove, slice, stalk" },
                 toUnit: { type: SchemaType.STRING, description: "Unit to convert to, same choices" },
                 ingredient: { type: SchemaType.STRING, description: "The ingredient, e.g. 'brown sugar'. Needed between volume and weight." }
             },

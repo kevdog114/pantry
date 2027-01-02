@@ -14,6 +14,7 @@ import sharp from "sharp";
 import { storeFile, UPLOAD_DIR } from "../lib/FileStorage";
 import { intentEngine } from "../lib/IntentEngine";
 import { WeatherService } from "../services/WeatherService";
+import { withUsdaTimes } from '../services/FoodStorage';
 import { determineQuickActions, generateReceiptSteps, determineSafeCookingTemps } from "../services/RecipeAIService";
 import { sendNotificationToUser } from "./PushController";
 import {
@@ -2330,7 +2331,8 @@ export const analyzeProductImage = async (req: Request, res: Response) => {
     }
 
     const jsonString = result.text;
-    const data = JSON.parse(cleanJson(jsonString));
+    const details = JSON.parse(cleanJson(jsonString));
+    const data = details.title && details.title !== 'Unknown' ? await withUsdaTimes(details, details.title, details.tags?.join(', ')) : details;
 
     // Also upload the image as a File record so the frontend can attach it to the product
     const file = await prisma.file.create({
@@ -2412,7 +2414,7 @@ export const postProductDetails = async (req: Request, res: Response) => {
 
     const response = result.response;
     const jsonString = response.text();
-    const data = JSON.parse(cleanJson(jsonString));
+    const data = await withUsdaTimes(JSON.parse(cleanJson(jsonString)), productTitle);
 
     res.json({
       message: "success",
@@ -2702,7 +2704,8 @@ export const postBarcodeDetails = async (req: Request, res: Response) => {
 
     const response = result.response;
     const jsonString = response.text();
-    const data = JSON.parse(cleanJson(jsonString));
+    const details = JSON.parse(cleanJson(jsonString));
+    const data = await withUsdaTimes(details, details.title || productName, details.tags?.join(', '));
 
     res.json({ data, warning });
 

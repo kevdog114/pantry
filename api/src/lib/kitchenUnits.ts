@@ -1,3 +1,5 @@
+import { weightsOf } from '../services/FoodWeights';
+
 /**
  * Kitchen conversions, including volume to weight for common ingredients.
  *
@@ -10,6 +12,9 @@ const ML: Record<string, number> = {
     cup: 236.588, pint: 473.176, quart: 946.353, gallon: 3785.41,
 };
 const GRAMS: Record<string, number> = { mg: 0.001, g: 1, kg: 1000, oz: 28.3495, lb: 453.592 };
+
+/** Whole ones, as people count them. 'piece' is one of no particular size. */
+const PIECES = ['clove', 'slice', 'stalk', 'leaf', 'ear', 'head', 'bunch', 'sprig', 'strip', 'spear', 'small', 'medium', 'large', 'extra large', 'jumbo'];
 
 const UNIT_NAMES: Record<string, string> = {
     milliliter: 'ml', millilitre: 'ml', liter: 'l', litre: 'l',
@@ -76,20 +81,24 @@ function unitOf(raw: string): string | null {
     const unit = String(raw || '').toLowerCase().replace(/\./g, '').trim();
     for (const u of [unit, unit.replace(/s$/, '')]) {
         const known = UNIT_NAMES[u] ?? u;
-        if (known in ML || known in GRAMS || known === 'stick') return known;
+        if (known in ML || known in GRAMS || known === 'stick' || PIECES.includes(known)) return known;
     }
-    return null;
+    return /^(|each|whole|pieces?|items?|units?|ones?|average|fruits?)$/.test(unit) ? 'piece' : unit === 'leaves' ? 'leaf' : null;
 }
 
 const round = (n: number) => (n >= 100 ? Math.round(n) : n >= 10 ? Math.round(n * 10) / 10 : Math.round(n * 100) / 100);
 
-export function convertKitchen(amount: number, fromUnit: string, toUnit: string, ingredient?: string): any {
+export async function convertKitchen(amount: number, fromUnit: string, toUnit: string, ingredient?: string): Promise<any> {
     let value = Number(amount);
     let from = unitOf(fromUnit);
     const to = unitOf(toUnit);
     if (!Number.isFinite(value)) return { error: 'The amount must be a number, such as 1.5.' };
-    if (!from || !to || to === 'stick') return { error: `Cannot convert ${fromUnit} to ${toUnit}. Use tsp, tbsp, fl oz, cup, pint, quart, ml, l, g, kg, oz or lb.` };
+    if (!from || !to || to === 'stick') return { error: `Cannot convert ${fromUnit} to ${toUnit}. Use tsp, tbsp, fl oz, cup, pint, quart, ml, l, g, kg, oz, lb, or for whole ones piece, small, medium, large, clove, slice, stalk.` };
     if (from === 'stick') { value *= 0.5; from = 'cup'; ingredient = ingredient || 'butter'; }
+
+    const isPiece = (unit: string) => !(unit in ML) && !(unit in GRAMS);
+    if (from === to && isPiece(from)) return { amount: value, unit: to };
+    if (isPiece(from) || isPiece(to)) return fromUsda(value, from, to, ingredient);
 
     const fromVolume = from in ML;
     if (fromVolume === (to in ML)) {
@@ -98,12 +107,30 @@ export function convertKitchen(amount: number, fromUnit: string, toUnit: string,
     }
 
     const density = ingredient ? findDensity(ingredient) : undefined;
-    if (!density) {
-        return { unknown: true, message: `There is no measured weight for ${ingredient ? `"${ingredient}"` : 'this; the ingredient is needed'}. If you give a figure from general knowledge, say that it is an estimate.` };
-    }
+    if (!density) return fromUsda(value, from, to, ingredient);
     const gramsPerMl = density.grams / ML.cup;
     const result = fromVolume
         ? (value * ML[from] * gramsPerMl) / GRAMS[to]
         : (value * GRAMS[from]) / gramsPerMl / ML[to];
     return { amount: round(result), unit: to, ...(density.note && { note: density.note }) };
+}
+
+/** By way of grams, for what the table above doesn't have and for whole ones. */
+async function fromUsda(value: number, from: string, to: string, ingredient = ''): Promise<any> {
+    const asked = [from, to].filter(unit => !(unit in GRAMS));
+    let found: Awaited<ReturnType<typeof weightsOf>> = [];
+    try {
+        // Any volume goes by the cup
+        found = await weightsOf(asked.map(unit => unit in ML ? 'cup' : unit), ingredient);
+    } catch (e) {
+        console.warn('[Convert] No USDA weight for', ingredient, (e as Error).message);
+    }
+    const grams = (unit: string): number | undefined => {
+        if (unit in GRAMS) return GRAMS[unit];
+        const one = found[asked.indexOf(unit)]?.grams;
+        return one && unit in ML ? one / ML.cup * ML[unit] : one;
+    };
+    const [a, b] = [grams(from), grams(to)];
+    if (!a || !b) return { unknown: true, message: `There is no measured weight for ${ingredient ? `"${ingredient}"` : 'this; the ingredient is needed'}. If you give a figure from general knowledge, start with "I don't have a measured weight for that, but my guess is".` };
+    return { amount: round(value * a / b), unit: to, basedOn: found.map(f => f!.source).join('; ') };
 }

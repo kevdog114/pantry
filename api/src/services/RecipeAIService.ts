@@ -1,6 +1,7 @@
 
 import prisma from '../lib/prisma';
 import { getAIClient, normalizeToolDefinitions } from '../ai';
+import { SafeTemp, safeTempsFor } from './SafeTemps';
 import { missingDetails, ReceiptStep, stepText, verbatimStep } from '../lib/receiptSteps';
 
 const ai = getAIClient();
@@ -122,55 +123,13 @@ Return only JSON, like this:
     }
 }
 
-export async function determineSafeCookingTemps(ingredients: any[]): Promise<{ item: string, temperature: string }[]> {
+/** null when they could not be looked up, which is not the same as none being needed. */
+export async function determineSafeCookingTemps(ingredients: any[]): Promise<SafeTemp[] | null> {
     try {
-        const model = await getRecipeModel();
-
-        const ingredientList = ingredients.map(i => `${i.name}`).join('\n');
-
-        const prompt = `
-You are a Food Safety Expert.
-Review the following list of ingredients and identify any that require a specific minimum internal cooking temperature for safety (primarily meats, poultry, fish, eggs).
-Return the result as a JSON array of objects, where each object has "item" (the ingredient name) and "temperature" (the safe internal temp in Fahrenheit, e.g. "165 F").
-
-If an ingredient does not require a specific safety temperature (e.g. vegetables, flour, spices), ignore it.
-If there are no such ingredients, return an empty array.
-
-Ingredients:
-${ingredientList}
-
-Example Output JSON:
-[
-  { "item": "Chicken Breast", "temperature": "165 F" },
-  { "item": "Ground Beef", "temperature": "160 F" }
-]
-`;
-
-        const result = await ai.generateContent(model, [
-          { role: "user", parts: [{ text: prompt }] }
-        ], {
-          responseMimeType: "application/json",
-        });
-
-        const text = result.text;
-
-        const jsonMatch = text.match(/```json\n([\s\S]*?)\n```/) || text.match(/```\n([\s\S]*?)\n```/);
-        let jsonString = jsonMatch ? jsonMatch[1] : text;
-
-        try {
-            const data = JSON.parse(jsonString);
-            if (Array.isArray(data)) {
-                return data;
-            }
-            return [];
-        } catch (e) {
-            console.warn("AI returned invalid JSON for safe temps", e);
-            return [];
-        }
-
+        return await safeTempsFor(ingredients.map(i => String(i.name || '')));
     } catch (error) {
         console.error("Error determining safe temps:", error);
-        return [];
+        return null;
     }
 }
 

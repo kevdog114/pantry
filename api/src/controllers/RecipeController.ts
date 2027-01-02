@@ -111,7 +111,7 @@ export const create = async (req: Request, res: Response, next: NextFunction): P
                     temperature: st.temperature
                 }))
             };
-        } else {
+        } else if (safeTemps) {
             // No key ingredients found — set flag to skip future lookups
             updates.noSafeTemps = true;
         }
@@ -283,7 +283,7 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
                         temperature: st.temperature
                     }))
                 };
-            } else {
+            } else if (safeTemps) {
                 // No key ingredients found — set flag to skip future lookups
                 updates.noSafeTemps = true;
             }

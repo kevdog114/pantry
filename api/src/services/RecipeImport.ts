@@ -217,8 +217,8 @@ async function addExtras(id: number): Promise<void> {
             where: { id },
             data: {
                 ...(receiptSteps ? { receiptSteps } : {}),
-                noSafeTemps: temps.length === 0,
-                safeTemps: { create: temps.map(({ item, temperature }) => ({ item: String(item), temperature: String(temperature) })) },
+                noSafeTemps: temps?.length === 0,
+                safeTemps: { create: (temps || []).map(({ item, temperature }) => ({ item: String(item), temperature: String(temperature) })) },
                 quickActions: { create: actions.map(({ name, type, value }) => ({ name: String(name), type: String(type), value: String(value) })) }
             }
         });

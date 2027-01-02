@@ -642,7 +642,7 @@ async function runToolHandler(
 
                     const updates: any = {};
                     if (receiptSteps) updates.receiptSteps = receiptSteps;
-                    if (safeTemps.length > 0) {
+                    if (safeTemps?.length) {
                         updates.safeTemps = { create: safeTemps };
                     }
                     if (quickActions.length > 0) {

@@ -4,7 +4,8 @@ import prisma from '../lib/prisma';
 import {
     addToStock, asPlace, changeEntry, Entry, findByName, GoneError, hasDetails, mergeProducts, Place, undoEntry, usualPlace, Wanted
 } from '../lib/intake';
-import { cleanJson, executeWithFallback } from './GeminiController';
+import { askForJson } from '../services/askForJson';
+import { withUsdaTimes } from '../services/FoodStorage';
 
 /**
  * What adding something came to: an entry, or a product that has to be weighed
@@ -192,14 +193,6 @@ async function lookUp(barcode: string): Promise<Found | null> {
     }
 }
 
-async function askForJson(feature: string, prompt: string): Promise<any> {
-    const { result } = await executeWithFallback(feature, async model => await model.generateContent({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' }
-    }));
-    return JSON.parse(cleanJson(result.response.text()));
-}
-
 const quoted = (found: Found) => `"${found.name}"${found.brand ? `, brand "${found.brand}"` : ''}${found.categories ? `, categories "${found.categories}"` : ''}`;
 
 async function describe(found: Found): Promise<Details> {
@@ -208,6 +201,7 @@ async function describe(found: Found): Promise<Details> {
 Answer with one JSON object with these keys:
 - title: a short, plain name in English without brand, size, or packaging words. "Kellogg's Frosted Flakes 15oz" is "Frosted Flakes". Keep a flavor or variety that tells it apart.
 - brand: the brand, or "".
+- kind: what it is and in which form, in a few plain words, such as "canned tomatoes", "fresh raw chicken", "frozen vegetables", "baked bread" or "dry cake mix".
 - description: a few words about this version, such as "15 oz can", or "".
 - tags: one to three general food categories, such as "Snack".
 - storage: where people keep it unopened after bringing it home: "fridge", "freezer" or "pantry". Things sold frozen go in the "freezer". Cans, dry goods and unopened jars go in the "pantry". Fresh meat, dairy and most cut produce go in the "fridge".
@@ -217,7 +211,7 @@ Answer with one JSON object with these keys:
 
     const text = (v: unknown, max: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
     const days = (v: unknown) => Number(v) >= 1 && Number(v) <= 4000 ? Math.round(Number(v)) : null;
-    return {
+    const details: Details = {
         title: text(d.title, 100), brand: text(d.brand, 100), description: text(d.description, 200),
         tags: [...new Set<string>((Array.isArray(d.tags) ? d.tags : []).map((t: unknown) => text(t, 40)).filter(Boolean))].slice(0, 3),
         storage: asPlace(String(d.storage || '').toLowerCase()),
@@ -225,6 +219,7 @@ Answer with one JSON object with these keys:
         pantryLifespanDays: days(d.pantryLifespanDays), refrigeratorLifespanDays: days(d.refrigeratorLifespanDays),
         freezerLifespanDays: days(d.freezerLifespanDays), openedLifespanDays: days(d.openedLifespanDays)
     };
+    return withUsdaTimes(details, details.title || found.name, text(d.kind, 60));
 }
 
 const lifespans = ({ pantryLifespanDays, refrigeratorLifespanDays, freezerLifespanDays, openedLifespanDays }: Details) =>
